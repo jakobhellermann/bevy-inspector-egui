@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+- only render entities which are scrolled into view, and cache search results. This makes the entity list and hierarchy usable with tens of thousands of entities
+  - the callbacks in `Hierarchy` are now only called for visible entities
+- fix the inverted "Hide Observers" checkbox in `Filter::from_ui`
+
 ## Version 0.38.0
 - update to `bevy` 0.20 (@taboky-dev)
 - add a UI impl for `Name`

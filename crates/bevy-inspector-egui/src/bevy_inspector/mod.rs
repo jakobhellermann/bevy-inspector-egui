@@ -50,14 +50,17 @@ use bevy_ecs::world::CommandQueue;
 use bevy_ecs::{component::ComponentId, prelude::*};
 use bevy_reflect::{Reflect, TypeRegistry};
 use bevy_state::state::{FreelyMutableState, NextState, State};
-use fuzzy_matcher::FuzzyMatcher;
-use fuzzy_matcher::skim::SkimMatcherV2;
 
 /// Helper functions for a consistent set of error messages.
 pub mod errors;
 
 /// UI for displaying the entity hierarchy
 pub mod hierarchy;
+
+mod entity_rows;
+mod name_match_cache;
+use entity_rows::show_visible_rows;
+use name_match_cache::{NameMatchCache, NameMatcher};
 
 use crate::reflect_inspector::{Context, InspectorUi};
 use crate::restricted_world_view::{ReflectBorrow, RestrictedWorldView};
@@ -290,7 +293,7 @@ pub fn ui_for_entities_filtered<F>(
     entities.sort();
 
     let id = egui::Id::new("world ui");
-    for entity in entities {
+    show_visible_rows(ui, &entities, |ui, entity| {
         let id = id.with(entity);
 
         let entity_name = guess_entity_name(world, entity);
@@ -320,7 +323,7 @@ pub fn ui_for_entities_filtered<F>(
                     queue.apply(world);
                 }
             });
-    }
+    });
 }
 
 pub trait EntityFilter {
@@ -463,7 +466,7 @@ impl<F: QueryFilter> Filter<F> {
             Filter {
                 word,
                 is_fuzzy,
-                show_observers: hide_observers,
+                show_observers: !hide_observers,
                 marker: PhantomData,
             }
         })
@@ -498,48 +501,49 @@ impl<F: QueryFilter> EntityFilter for Filter<F> {
         !self.word.is_empty() || !self.show_observers
     }
 
+    fn filter_entities(&self, world: &mut World, entities: &mut Vec<Entity>) {
+        if !self.is_active() {
+            return;
+        }
+        if self.word.is_empty() {
+            entities.retain(|&entity| {
+                self_or_children_satisfy_filter(world, entity, self.show_observers, &mut |_| true)
+            });
+            return;
+        }
+
+        let cache = world.get_resource_or_init::<NameMatchCache>().clone();
+        let world = &*world;
+        cache.with_search(world, &self.word, self.is_fuzzy, |name_matches| {
+            entities.retain(|&entity| {
+                self_or_children_satisfy_filter(world, entity, self.show_observers, name_matches)
+            });
+        });
+    }
+
     fn filter_entity(&self, world: &mut World, entity: Entity) -> bool {
-        self_or_children_satisfy_filter(
-            world,
-            entity,
-            self.word.as_str(),
-            self.is_fuzzy,
-            self.show_observers,
-        )
+        let world = &*world;
+        let mut matcher = NameMatcher::new(&self.word, self.is_fuzzy);
+        self_or_children_satisfy_filter(world, entity, self.show_observers, &mut |entity| {
+            matcher.matches(world, entity)
+        })
     }
 }
 
 fn self_or_children_satisfy_filter(
-    world: &mut World,
+    world: &World,
     entity: Entity,
-    filter: &str,
-    is_fuzzy: bool,
     show_observers: bool,
+    name_matches: &mut dyn FnMut(Entity) -> bool,
 ) -> bool {
-    let name = guess_entity_name(world, entity);
+    let is_hidden_observer = !show_observers && world.get::<Observer>(entity).is_some();
 
-    let is_hidden_observer =
-        !show_observers && world.query::<&Observer>().get(world, entity).is_ok();
-
-    let self_matches = if is_fuzzy {
-        let matcher = SkimMatcherV2::default();
-        matcher.fuzzy_match(name.as_str(), filter).is_some()
-    } else {
-        name.to_lowercase().contains(filter)
-    };
-    !is_hidden_observer && self_matches || {
-        let Ok(children) = world
-            .query::<&Children>()
-            .get(world, entity)
-            .map(|children| children.to_vec())
-        else {
-            return false;
-        };
-
-        children.iter().any(|child| {
-            self_or_children_satisfy_filter(world, *child, filter, is_fuzzy, show_observers)
+    !is_hidden_observer && name_matches(entity)
+        || world.get::<Children>(entity).is_some_and(|children| {
+            children.iter().any(|child| {
+                self_or_children_satisfy_filter(world, child, show_observers, name_matches)
+            })
         })
-    }
 }
 
 /// Display the given entity with all its components and children
@@ -588,7 +592,7 @@ fn ui_for_entity_with_children_inner<F>(
     {
         filter.filter_entities(world, &mut children);
         ui.label("Children");
-        for child in children {
+        show_visible_rows(ui, &children, |ui, child| {
             let id = id.with(child);
 
             let child_entity_name = guess_entity_name(world, child);
@@ -599,7 +603,7 @@ fn ui_for_entity_with_children_inner<F>(
 
                     ui_for_entity_with_children_inner(world, child, ui, id, type_registry, filter);
                 });
-        }
+        });
     }
 
     queue.apply(world);
