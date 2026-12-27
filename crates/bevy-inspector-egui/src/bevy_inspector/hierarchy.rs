@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use crate::bevy_inspector::{EntityFilter, Filter};
 use crate::utils::guess_entity_name;
+use bevy_ecs::resource::IsResource;
 use bevy_ecs::{prelude::*, query::QueryFilter};
 use egui::{CollapsingHeader, RichText};
 
@@ -51,11 +52,7 @@ pub struct Hierarchy<'a, T = ()> {
 
 impl<T> Hierarchy<'_, T> {
     pub fn default_children_getter() -> impl Fn(&World, Entity) -> Option<Vec<Entity>> {
-        |world: &World, entity: Entity| {
-            world
-                .get::<Children>(entity)
-                .map(|children| children.iter().collect::<Vec<_>>())
-        }
+        super::default_children
     }
 
     pub fn default_parent_getter() -> impl Fn(&World, Entity) -> Option<Entity> {
@@ -66,32 +63,21 @@ impl<T> Hierarchy<'_, T> {
     where
         QF: QueryFilter,
     {
-        let filter: Filter = Filter::all();
-        self._show::<QF, _, _, _>(
-            ui,
-            filter,
-            Self::default_children_getter(),
-            Self::default_parent_getter(),
-        )
+        self.show_with_filter::<QF, _>(ui, Filter::default())
     }
     pub fn show_with_default_filter<QF>(&mut self, ui: &mut egui::Ui) -> bool
     where
         QF: QueryFilter,
     {
         let filter: Filter = Filter::from_ui(ui, egui::Id::new("default_hierarchy_filter"));
-        self._show::<QF, _, _, _>(
-            ui,
-            filter,
-            Self::default_children_getter(),
-            Self::default_parent_getter(),
-        )
+        self.show_with_filter::<QF, _>(ui, filter)
     }
     pub fn show_with_filter<QF, F>(&mut self, ui: &mut egui::Ui, filter: F) -> bool
     where
         QF: QueryFilter,
         F: EntityFilter,
     {
-        self._show::<QF, F, _, _>(
+        self.show_with_filter_and_getters::<(Without<ChildOf>, QF), F, _, _>(
             ui,
             filter,
             Self::default_children_getter(),
@@ -99,23 +85,8 @@ impl<T> Hierarchy<'_, T> {
         )
     }
 
+    /// Uses the supplied relationships for roots, ancestor expansion and child rows.
     pub fn show_with_filter_and_getters<QF, F, CG, PG>(
-        &mut self,
-        ui: &mut egui::Ui,
-        filter: F,
-        children_getter: CG,
-        parent_getter: PG,
-    ) -> bool
-    where
-        QF: QueryFilter,
-        F: EntityFilter,
-        CG: Fn(&World, Entity) -> Option<Vec<Entity>>,
-        PG: Fn(&World, Entity) -> Option<Entity>,
-    {
-        self._show::<QF, F, CG, PG>(ui, filter, children_getter, parent_getter)
-    }
-
-    fn _show<QF, F, CG, PG>(
         &mut self,
         ui: &mut egui::Ui,
         filter: F,
@@ -137,7 +108,9 @@ impl<T> Hierarchy<'_, T> {
             })
             .collect();
 
-        let mut root_query = self.world.query_filtered::<Entity, QF>();
+        let mut root_query = self
+            .world
+            .query_filtered::<Entity, (Without<IsResource>, QF)>();
         let mut entities: Vec<_> = root_query
             .iter(self.world)
             .filter(|&entity| parent_getter(self.world, entity).is_none())
@@ -182,7 +155,8 @@ impl<T> Hierarchy<'_, T> {
             name = name.strong();
         }
 
-        let has_children = get_children(self.world, entity)
+        let children = get_children(self.world, entity);
+        let has_children = children
             .as_ref()
             .is_some_and(|children| !children.is_empty());
 
@@ -210,7 +184,7 @@ impl<T> Hierarchy<'_, T> {
             })
             .open(open)
             .show(ui, |ui| {
-                if let Some(mut children) = get_children(self.world, entity) {
+                if let Some(mut children) = children {
                     filter.filter_entities(self.world, &mut children);
                     for &child in &children {
                         new_selection |=

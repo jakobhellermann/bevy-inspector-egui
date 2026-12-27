@@ -23,7 +23,8 @@ Displays the world's entities, resources and assets.
 
 ```rust
 use bevy::prelude::*;
-use bevy_inspector_egui::quick::WorldInspectorPlugin;
+use bevy_inspector_egui::{bevy_egui::EguiPlugin, quick::WorldInspectorPlugin};
+
 
 fn main() {
     App::new()
@@ -33,6 +34,9 @@ fn main() {
         .run();
 }
 ```
+
+The `quick::WorldInspectorPlugin` is meant for simple use cases. If you want to customize it,
+it's actually very easy to copy the implementation and tweak it. An example of this can be found in the [world_inspector_manual.rs](crates/bevy-inspector-egui/examples/basic/world_inspector_manual.rs) example.
 
 ## ResourceInspectorPlugin
 
@@ -123,6 +127,7 @@ Pair this with a crate like [`egui_dock`](https://docs.rs/egui_dock/latest/egui_
 - `highlight_changes` - highlight changed values every frame.
   Ideally this should be runtime-configurable, but it was implemented like this as a stopgap solution. If you'd like to configure this at runtime, please open an issue to let me know it's more of a priority.
 - `bevy_pbr` (default): register default options for `bevy_pbr` types. You should disable this if you don't use `bevy_pbr` to reduce the dependency footprint.
+- `bevy_gizmos`: enable inspecting of `GizmoConfigGroup`
 
 ## FAQ
 
@@ -146,7 +151,12 @@ Pair this with a crate like [`egui_dock`](https://docs.rs/egui_dock/latest/egui_
 ## Bevy support table
 
 | bevy | bevy-inspector-egui |
-| ---- | ------------------- |
+|------|---------------------|
+| 0.20 | 0.38                |
+| 0.19 | 0.37                |
+| 0.18 | 0.36                |
+| 0.17 | 0.35                |
+| 0.17 | 0.34                |
 | 0.16 | 0.33                |
 | 0.16 | 0.32                |
 | 0.16 | 0.31                |

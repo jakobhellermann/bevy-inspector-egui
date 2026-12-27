@@ -1,18 +1,19 @@
-use bevy_color::{Color, Hsla, Hsva, Lcha, LinearRgba, Srgba};
+#[cfg(feature = "bevy_mesh")]
+use bevy_asset::Assets;
+#[cfg(feature = "bevy_mesh")]
+use bevy_asset::Handle;
+use bevy_color::{Color, Hsla, Hsva, LinearRgba, Srgba};
 use bevy_ecs::entity::Entity;
+use bevy_ecs::name::Name;
 use bevy_ecs::world::CommandQueue;
 use bevy_ecs::world::World;
 use egui::Color32;
 use std::any::Any;
 
-#[cfg(feature = "bevy_render")]
-use ::{
-    bevy_asset::Assets, bevy_asset::Handle, bevy_render::mesh::Mesh,
-    bevy_render::view::RenderLayers,
-};
-
-#[cfg(feature = "bevy_render")]
-use crate::bevy_inspector::errors::{dead_asset_handle, show_error};
+#[cfg(feature = "bevy_mesh")]
+use crate::bevy_inspector::errors::no_access;
+#[cfg(feature = "bevy_mesh")]
+use crate::bevy_inspector::errors::nonexistent_asset_handle;
 use crate::{
     bevy_inspector::errors::no_world_in_context,
     egui_utils,
@@ -73,6 +74,7 @@ impl InspectorPrimitive for Entity {
                             entity,
                             ui,
                             id,
+                            env.type_registry,
                         );
                         if options.despawnable
                             && world.contains_entity(entity)
@@ -94,8 +96,8 @@ impl InspectorPrimitive for Entity {
     }
 }
 
-#[cfg(feature = "bevy_render")]
-impl InspectorPrimitive for Handle<Mesh> {
+#[cfg(feature = "bevy_mesh")]
+impl InspectorPrimitive for Handle<bevy_mesh::Mesh> {
     fn ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -108,19 +110,19 @@ impl InspectorPrimitive for Handle<Mesh> {
             no_world_in_context(ui, "Handle<Mesh>");
             return false;
         };
-        let mut meshes = match world.get_resource_mut::<Assets<Mesh>>() {
+        let mut meshes = match world.get_resource_mut::<Assets<bevy_mesh::Mesh>>() {
             Ok(meshes) => meshes,
             Err(error) => {
-                show_error(error, ui, "Assets<Mesh>");
+                no_access(error, ui, "Assets<Mesh>");
                 return false;
             }
         };
-        let Some(mesh) = meshes.get_mut(handle) else {
-            dead_asset_handle(ui, handle.id().untyped());
+        let Some(mut mesh) = meshes.get_mut(handle) else {
+            nonexistent_asset_handle(ui, handle.id().untyped());
             return false;
         };
 
-        mesh_ui_inner(mesh, ui);
+        mesh_ui_inner(&mesh, ui);
 
         ui.add_enabled_ui(mesh.indices().is_some(), |ui| {
             if ui.button("Duplicate vertices").clicked() {
@@ -132,8 +134,12 @@ impl InspectorPrimitive for Handle<Mesh> {
                 mesh.compute_flat_normals();
             }
         });
-        if ui.button("Generate tangents").clicked() {
-            let _ = mesh.generate_tangents();
+
+        #[cfg(feature = "bevy_mikktspace")]
+        {
+            if ui.button("Generate tangents").clicked() {
+                let _ = mesh.generate_tangents();
+            }
         }
 
         false
@@ -144,20 +150,20 @@ impl InspectorPrimitive for Handle<Mesh> {
             no_world_in_context(ui, "Handle<Mesh>");
             return;
         };
-        let meshes = match world.get_resource_mut::<Assets<Mesh>>() {
+        let meshes = match world.get_resource_mut::<Assets<bevy_mesh::Mesh>>() {
             Ok(meshes) => meshes,
-            Err(error) => return show_error(error, ui, "Assets<Mesh>"),
+            Err(error) => return no_access(error, ui, "Assets<Mesh>"),
         };
         let Some(mesh) = meshes.get(self) else {
-            return dead_asset_handle(ui, self.id().untyped());
+            return nonexistent_asset_handle(ui, self.id().untyped());
         };
 
         mesh_ui_inner(mesh, ui);
     }
 }
 
-#[cfg(feature = "bevy_render")]
-fn mesh_ui_inner(mesh: &Mesh, ui: &mut egui::Ui) {
+#[cfg(feature = "bevy_mesh")]
+fn mesh_ui_inner(mesh: &bevy_mesh::Mesh, ui: &mut egui::Ui) {
     egui::Grid::new("mesh").show(ui, |ui| {
         ui.label("primitive_topology");
         ui.label(format!("{:?}", mesh.primitive_topology()));
@@ -170,8 +176,8 @@ fn mesh_ui_inner(mesh: &Mesh, ui: &mut egui::Ui) {
         if let Some(indices) = mesh.indices() {
             ui.label("Indices");
             let len = match indices {
-                bevy_render::mesh::Indices::U16(vec) => vec.len(),
-                bevy_render::mesh::Indices::U32(vec) => vec.len(),
+                bevy_mesh::Indices::U16(vec) => vec.len(),
+                bevy_mesh::Indices::U32(vec) => vec.len(),
             };
             ui.label(len.to_string());
             ui.end_row();
@@ -180,14 +186,14 @@ fn mesh_ui_inner(mesh: &Mesh, ui: &mut egui::Ui) {
         ui.label("Vertex Attributes");
 
         let builtin_attributes = &[
-            Mesh::ATTRIBUTE_POSITION,
-            Mesh::ATTRIBUTE_COLOR,
-            Mesh::ATTRIBUTE_UV_0,
-            Mesh::ATTRIBUTE_NORMAL,
-            Mesh::ATTRIBUTE_TANGENT,
-            Mesh::ATTRIBUTE_COLOR,
-            Mesh::ATTRIBUTE_JOINT_INDEX,
-            Mesh::ATTRIBUTE_JOINT_WEIGHT,
+            bevy_mesh::Mesh::ATTRIBUTE_POSITION,
+            bevy_mesh::Mesh::ATTRIBUTE_COLOR,
+            bevy_mesh::Mesh::ATTRIBUTE_UV_0,
+            bevy_mesh::Mesh::ATTRIBUTE_NORMAL,
+            bevy_mesh::Mesh::ATTRIBUTE_TANGENT,
+            bevy_mesh::Mesh::ATTRIBUTE_COLOR,
+            bevy_mesh::Mesh::ATTRIBUTE_JOINT_INDEX,
+            bevy_mesh::Mesh::ATTRIBUTE_JOINT_WEIGHT,
         ];
 
         ui.vertical(|ui| {
@@ -200,91 +206,94 @@ fn mesh_ui_inner(mesh: &Mesh, ui: &mut egui::Ui) {
     });
 }
 
-impl InspectorPrimitive for Color {
+impl InspectorPrimitive for Srgba {
     fn ui(&mut self, ui: &mut egui::Ui, _: &dyn Any, _: egui::Id, _: InspectorUi<'_, '_>) -> bool {
-        match self {
-            Color::Srgba(Srgba {
-                red,
-                green,
-                blue,
-                alpha,
-            }) => {
-                let mut color = Color32::from_rgba_unmultiplied(
-                    (*red * 255.) as u8,
-                    (*green * 255.) as u8,
-                    (*blue * 255.) as u8,
-                    (*alpha * 255.) as u8,
-                );
-                if ui.color_edit_button_srgba(&mut color).changed() {
-                    let [r, g, b, a] = color.to_srgba_unmultiplied();
-                    *red = r as f32 / 255.;
-                    *green = g as f32 / 255.;
-                    *blue = b as f32 / 255.;
-                    *alpha = a as f32 / 255.;
-                    return true;
-                }
-            }
-            Color::LinearRgba(LinearRgba {
-                red,
-                green,
-                blue,
-                alpha,
-            }) => {
-                let mut color = [*red, *green, *blue, *alpha];
-                if ui
-                    .color_edit_button_rgba_premultiplied(&mut color)
-                    .changed()
-                {
-                    *red = color[0];
-                    *green = color[1];
-                    *blue = color[2];
-                    *alpha = color[3];
-                    return true;
-                }
-            }
-            Color::Hsla(Hsla {
-                hue,
-                saturation,
-                lightness,
-                alpha,
-            }) => {
-                let mut hsva = egui::ecolor::Hsva::new(*hue, *saturation, *lightness, *alpha);
-                if ui.color_edit_button_hsva(&mut hsva).changed() {
-                    *hue = hsva.h;
-                    *saturation = hsva.s;
-                    *lightness = hsva.v;
-                    *alpha = hsva.a;
-                    return true;
-                }
-            }
-            Color::Lcha(Lcha {
-                hue,
-                chroma,
-                lightness,
-                alpha,
-            }) => {
-                let mut hsva = egui::ecolor::Hsva::new(*hue, *chroma, *lightness, *alpha);
-                if ui.color_edit_button_hsva(&mut hsva).changed() {
-                    *self = Color::Hsva(Hsva {
-                        hue: *hue,
-                        alpha: *alpha,
-                        saturation: *chroma,
-                        value: *lightness,
-                    });
-                    return true;
-                }
-            }
-            Color::Hsva(_)
-            | Color::Hwba(_)
-            | Color::Laba(_)
-            | Color::Oklaba(_)
-            | Color::Oklcha(_)
-            | Color::Xyza(_) => {
-                ui.label(format!(
-                    "Colorspace of {self:?} is not supported yet. PRs welcome"
-                ));
-                return false;
-            }
+        let mut color = Color32::from_rgba_unmultiplied(
+            (self.red * 255.) as u8,
+            (self.green * 255.) as u8,
+            (self.blue * 255.) as u8,
+            (self.alpha * 255.) as u8,
+        );
+        if ui.color_edit_button_srgba(&mut color).changed() {
+            let [r, g, b, a] = color.to_srgba_unmultiplied();
+            self.red = r as f32 / 255.;
+            self.green = g as f32 / 255.;
+            self.blue = b as f32 / 255.;
+            self.alpha = a as f32 / 255.;
+            return true;
+        }
+        false
+    }
+
+    fn ui_readonly(
+        &self,
+        ui: &mut egui::Ui,
+        options: &dyn Any,
+        id: egui::Id,
+        env: InspectorUi<'_, '_>,
+    ) {
+        let mut copy = *self;
+        ui.add_enabled_ui(false, |ui| copy.ui(ui, options, id, env));
+    }
+}
+impl InspectorPrimitive for LinearRgba {
+    fn ui(&mut self, ui: &mut egui::Ui, _: &dyn Any, _: egui::Id, _: InspectorUi<'_, '_>) -> bool {
+        let mut color = [self.red, self.green, self.blue, self.alpha];
+        if ui.color_edit_button_rgba_unmultiplied(&mut color).changed() {
+            self.red = color[0];
+            self.green = color[1];
+            self.blue = color[2];
+            self.alpha = color[3];
+            return true;
+        }
+        false
+    }
+
+    fn ui_readonly(
+        &self,
+        ui: &mut egui::Ui,
+        options: &dyn Any,
+        id: egui::Id,
+        env: InspectorUi<'_, '_>,
+    ) {
+        let mut copy = *self;
+        ui.add_enabled_ui(false, |ui| copy.ui(ui, options, id, env));
+    }
+}
+impl InspectorPrimitive for Hsla {
+    fn ui(&mut self, ui: &mut egui::Ui, _: &dyn Any, _: egui::Id, _: InspectorUi<'_, '_>) -> bool {
+        let mut hsva =
+            egui::ecolor::Hsva::new(self.hue, self.saturation, self.lightness, self.alpha);
+        if ui.color_edit_button_hsva(&mut hsva).changed() {
+            self.hue = hsva.h;
+            self.saturation = hsva.s;
+            self.lightness = hsva.v;
+            self.alpha = hsva.a;
+            return true;
+        }
+        false
+    }
+
+    fn ui_readonly(
+        &self,
+        ui: &mut egui::Ui,
+        options: &dyn Any,
+        id: egui::Id,
+        env: InspectorUi<'_, '_>,
+    ) {
+        let mut copy = *self;
+        ui.add_enabled_ui(false, |ui| copy.ui(ui, options, id, env));
+    }
+}
+impl InspectorPrimitive for Hsva {
+    fn ui(&mut self, ui: &mut egui::Ui, _: &dyn Any, _: egui::Id, _: InspectorUi<'_, '_>) -> bool {
+        let mut hsva = egui::ecolor::Hsva::new(self.hue, self.saturation, self.value, self.alpha);
+        if ui.color_edit_button_hsva(&mut hsva).changed() {
+            self.hue = hsva.h;
+            self.saturation = hsva.s;
+            self.value = hsva.v;
+            self.alpha = hsva.a;
+            return true;
         }
         false
     }
@@ -301,8 +310,50 @@ impl InspectorPrimitive for Color {
     }
 }
 
-#[cfg(feature = "bevy_render")]
-impl InspectorPrimitive for RenderLayers {
+impl InspectorPrimitive for Color {
+    fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        options: &dyn Any,
+        id: egui::Id,
+        env: InspectorUi<'_, '_>,
+    ) -> bool {
+        match self {
+            Color::Srgba(color) => color.ui(ui, options, id, env),
+            Color::LinearRgba(color) => color.ui(ui, options, id, env),
+            Color::Hsla(color) => color.ui(ui, options, id, env),
+            Color::Hsva(color) => color.ui(ui, options, id, env),
+            Color::Hwba(_)
+            | Color::Lcha(_)
+            | Color::Laba(_)
+            | Color::Oklaba(_)
+            | Color::Oklcha(_)
+            | Color::Okhsla(_)
+            | Color::Okhsva(_)
+            | Color::Okhwba(_)
+            | Color::Xyza(_) => {
+                ui.label(format!(
+                    "Colorspace of {self:?} is not supported yet. PRs welcome"
+                ));
+                false
+            }
+        }
+    }
+
+    fn ui_readonly(
+        &self,
+        ui: &mut egui::Ui,
+        options: &dyn Any,
+        id: egui::Id,
+        env: InspectorUi<'_, '_>,
+    ) {
+        let mut copy = *self;
+        ui.add_enabled_ui(false, |ui| copy.ui(ui, options, id, env));
+    }
+}
+
+#[cfg(feature = "bevy_camera")]
+impl InspectorPrimitive for bevy_camera::visibility::RenderLayers {
     fn ui(&mut self, ui: &mut egui::Ui, _: &dyn Any, id: egui::Id, _: InspectorUi<'_, '_>) -> bool {
         let mut new_value = None;
         egui::Grid::new(id).num_columns(2).show(ui, |ui| {
@@ -338,5 +389,83 @@ impl InspectorPrimitive for RenderLayers {
         for layer in self.iter() {
             ui.label(format!("- {layer}"));
         }
+    }
+}
+
+#[cfg(feature = "bevy_gizmos")]
+impl InspectorPrimitive for bevy_gizmos::config::GizmoConfigStore {
+    fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        _: &dyn Any,
+        id: egui::Id,
+        mut env: InspectorUi<'_, '_>,
+    ) -> bool {
+        for (ty, group, value) in self.iter_mut() {
+            use egui::CollapsingHeader;
+
+            let name = env
+                .type_registry
+                .get(*ty)
+                .map(|x| x.type_info().ty().short_path())
+                .unwrap_or("<unknown gizmo group>");
+            CollapsingHeader::new(name)
+                .id_salt(id.with(ty))
+                .show(ui, |ui| {
+                    env.ui_for_reflect(group, ui);
+                    ui.separator();
+                    env.ui_for_reflect_with_options(value, ui, egui::Id::new("data"), &());
+                });
+        }
+
+        false
+    }
+    fn ui_readonly(
+        &self,
+        ui: &mut egui::Ui,
+        _: &dyn Any,
+        id: egui::Id,
+        mut env: InspectorUi<'_, '_>,
+    ) {
+        for (ty, group, value) in self.iter() {
+            use egui::CollapsingHeader;
+
+            let name = env
+                .type_registry
+                .get(*ty)
+                .map(|x| x.type_info().ty().short_path())
+                .unwrap_or("<unknown gizmo group>");
+            CollapsingHeader::new(name)
+                .id_salt(id.with(ty))
+                .show(ui, |ui| {
+                    env.ui_for_reflect_readonly(group, ui);
+                    ui.separator();
+                    env.ui_for_reflect_readonly_with_options(value, ui, egui::Id::new("data"), &());
+                });
+        }
+    }
+}
+
+impl InspectorPrimitive for Name {
+    fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        options: &dyn Any,
+        id: egui::Id,
+        env: InspectorUi<'_, '_>,
+    ) -> bool {
+        let mut changed = false;
+        self.mutate(|name| changed = name.ui(ui, options, id, env));
+        changed
+    }
+
+    fn ui_readonly(
+        &self,
+        ui: &mut egui::Ui,
+        options: &dyn Any,
+        id: egui::Id,
+        env: InspectorUi<'_, '_>,
+    ) {
+        String::ui_readonly(&self.to_string(), ui, options, id, env);
     }
 }

@@ -1,12 +1,11 @@
 [package]
 name = "bevy-inspector-egui"
-version = "0.33.2"
-edition = "2024"
-repository = "https://github.com/jakobhellermann/bevy-inspector-egui/"
-readme = "README.md"
-license = "MIT OR Apache-2.0"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license.workspace = true
+documentation.workspace = true
 description = "Inspector plugin for the bevy game engine"
-documentation = "https://docs.rs/bevy-inspector-egui"
 keywords = ["bevy", "inspector", "egui", "editor", "reflect"]
 categories = [
     "game-development",
@@ -18,18 +17,53 @@ categories = [
 [features]
 default = [
     "documentation",
-    "bevy_pbr",
-    "bevy_image",
-    "bevy_render",
-    "bevy_core_pipeline",
+    "bevy",
     "egui_clipboard",
 ]
-documentation = ["bevy_reflect/documentation"]
-bevy_render = ["dep:bevy_render", "bevy_egui/render"]
-bevy_core_pipeline = ["dep:bevy_core_pipeline"]
+# COLLECTION: Enable inspector UI for all optional bevy types
+bevy = [
+    "2d", "3d",
+    "bevy_gizmos",
+]
+# COLLECTION: Enable inspector UI for the bevy 2d collection
+2d = [
+    "bevy_render", "bevy_core_pipeline", "bevy_camera", "bevy_image", "bevy_mesh" # common
+]
+# COLLECTION: Enable inspector UI for the bevy 3d collection
+3d = [
+    "bevy_light", "bevy_mikktspace", "bevy_pbr",
+    "bevy_render", "bevy_core_pipeline", "bevy_camera", "bevy_image", "bevy_mesh" # common
+]
+
+# Enable showing documentation on hover.
+documentation = ["bevy_reflect/reflect_documentation"]
+
+# Enable `bevy_egui` clipboard management
 egui_clipboard = ["bevy_egui/manage_clipboard"]
+# Enable `bevy_egui` ability to open URLs
 egui_open_url = ["bevy_egui/open_url"]
-highlight_changes = []
+
+# Highlight changes to components in a different color.
+highlight_changes = [] # this should ideally be runtime configurable.
+
+# Show inspector UI for `bevy_camera` types
+bevy_camera = ["dep:bevy_camera"]
+# Show inspector UI for `bevy_core_pipeline` types
+bevy_core_pipeline = ["dep:bevy_core_pipeline"]
+# Show inspector UI for `bevy_gizmos` types
+bevy_gizmos = ["dep:bevy_gizmos"]
+# Show inspector UI for `bevy_image` types
+bevy_image = ["dep:bevy_image", "bevy_render"]
+# Show inspector UI for `bevy_light` types
+bevy_light = ["dep:bevy_light"]
+# Show inspector UI for `bevy_mesh` types
+bevy_mesh = ["dep:bevy_mesh"]
+# Show inspector UI for `bevy_mikktspace` types
+bevy_mikktspace = ["dep:bevy_mikktspace"]
+# Show inspector UI for `bevy_pbr` types
+bevy_pbr = ["dep:bevy_pbr"]
+# Show inspector UI for `bevy_render` types
+bevy_render = ["dep:bevy_render", "bevy_egui/render"]
 
 [package.metadata.docs.rs]
 features = ["winit/x11"]
@@ -37,30 +71,33 @@ features = ["winit/x11"]
 [dependencies]
 winit = { version = "0.30.0", default-features = false }
 
-bevy-inspector-egui-derive = { version = "0.33.1", path = "../bevy-inspector-egui-derive" }
-bevy_app = { version = "0.16.0" }
-bevy_asset = { version = "0.16.0" }
-bevy_color = { version = "0.16.0" }
-bevy_platform = { version = "0.16.0" }
-#bevy_core = { version = "0.16.0" }
-bevy_ecs = { version = "0.16.0" }
-#bevy_hierarchy = { version = "0.16.0" }
-bevy_log = { version = "0.16.0" }
-bevy_math = { version = "0.16.0" }
-bevy_reflect = { version = "0.16.0" }
-bevy_state = { version = "0.16.0" }
-bevy_time = { version = "0.16.0" }
-bevy_utils = { version = "0.16.0" }
-bevy_window = { version = "0.16.0" }
+bevy-inspector-egui-derive = { version = "0.38", path = "../bevy-inspector-egui-derive" }
 
-bevy_render = { version = "0.16.0", optional = true }
-bevy_core_pipeline = { version = "0.16.0", optional = true }
-bevy_pbr = { version = "0.16.0", optional = true }
-bevy_image = { version = "0.16.0", optional = true }
+bevy_app = "0.20.0"
+bevy_asset = "0.20.0"
+bevy_color = "0.20.0"
+bevy_platform = "0.20.0"
+bevy_ecs = "0.20.0"
+bevy_log = "0.20.0"
+bevy_math = "0.20.0"
+bevy_reflect = "0.20.0"
+bevy_state = "0.20.0"
+bevy_time = "0.20.0"
+bevy_utils = "0.20.0"
+bevy_window = "0.20.0"
 
-egui = "0.32"
+bevy_camera = { version = "0.20.0", optional = true }
+bevy_core_pipeline = { version = "0.20.0", optional = true }
+bevy_gizmos = { version = "0.20.0", optional = true }
+bevy_image = { version = "0.20.0", optional = true }
+bevy_light = { version = "0.20.0", optional = true }
+bevy_mesh = { version = "0.20.0", optional = true }
+bevy_mikktspace = { version = "1.0", optional = true }
+bevy_pbr = { version = "0.20.0", optional = true }
+bevy_render = { version = "0.20.0", optional = true }
 
-bevy_egui = { version = "0.36.0", default-features = false }
+egui.workspace = true
+bevy_egui.workspace = true
 
 bytemuck = "1.16.0"
 image = { version = "0.25", default-features = false }
@@ -68,28 +105,35 @@ smallvec = "1.10"
 
 fuzzy-matcher = "0.3.7"
 disqualified = "1.0.0"
-uuid = "1.11.0"
+uuid = "1.21.0"
+opener = "0.9"
 
 [dev-dependencies]
-bevy = { version = "0.16.0", default-features = false, features = [
+bevy = { version = "0.20.0", default-features = false, features = [
     "std",
     "x11",
+    "wayland",
+    "reflect_auto_register",
+    "bevy_log",
     "bevy_winit",
     "bevy_state",
     "bevy_window",
     "bevy_pbr",
     "bevy_sprite",
+    "bevy_text",
     "bevy_core_pipeline",
     "bevy_picking",
-    "animation",
+    "bevy_gizmos",
+    "mesh_picking",
+    "gltf_animation",
     "png",
-    "zstd",
+    "zstd_rust",
     "tonemapping_luts",
     "ktx2",
 ] }
-egui_dock = "0.17"
-bevy_math = { version = "0.16.0", features = ["mint"] }
-# transform-gizmo-egui = "0.6"
+bevy_math = { version = "0.20.0", features = ["mint"] }
+egui_dock = "0.21.1"
+# transform-gizmo-bevy = { git = "https://github.com/taboky-dev/transform-gizmo", branch = "bevy-0.18" }
 # bevy_mod_picking = { git = "https://github.com/aevyrie/bevy_mod_picking", rev = "554649a951689dce66d0d759839b326874e8826f", default-features = false, features = ["backend_raycast", "backend_egui", "backend_sprite"] }
 # bevy_framepace = "0.11"
 
@@ -105,6 +149,10 @@ path = "examples/basic/custom_type_ui.rs"
 [[example]]
 name = "resource_inspector_manual"
 path = "examples/basic/resource_inspector_manual.rs"
+
+[[example]]
+name = "world_inspector_manual"
+path = "examples/basic/world_inspector_manual.rs"
 
 [[example]]
 name = "resource_inspector"

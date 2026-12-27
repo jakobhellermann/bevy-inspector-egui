@@ -39,18 +39,22 @@
 
 use std::any::TypeId;
 use std::marker::PhantomData;
+use std::path::Path;
 
-use crate::utils::{pretty_type_name, pretty_type_name_str};
+use crate::utils::{self, pretty_type_name, pretty_type_name_str};
 use bevy_asset::{Asset, AssetServer, Assets, ReflectAsset, UntypedAssetId};
+use bevy_ecs::component::Mutable;
 use bevy_ecs::query::{QueryFilter, WorldQuery};
+use bevy_ecs::resource::IsResource;
 use bevy_ecs::world::CommandQueue;
-use bevy_ecs::{component::ComponentId, observer, prelude::*};
+use bevy_ecs::{component::ComponentId, prelude::*};
 use bevy_reflect::{Reflect, TypeRegistry};
 use bevy_state::state::{FreelyMutableState, NextState, State};
 use fuzzy_matcher::FuzzyMatcher;
 use fuzzy_matcher::skim::SkimMatcherV2;
 
-pub(crate) mod errors;
+/// Helper functions for a consistent set of error messages.
+pub mod errors;
 
 /// UI for displaying the entity hierarchy
 pub mod hierarchy;
@@ -110,7 +114,7 @@ pub fn ui_for_resources(world: &mut World, ui: &mut egui::Ui) {
             )
         })
         .collect();
-    resources.sort_by(|(name_a, ..), (name_b, ..)| name_a.cmp(name_b));
+    resources.sort_by_key(|(name_a, ..)| *name_a);
     for (name, type_id) in resources {
         ui.collapsing(name, |ui| {
             by_type_id::ui_for_resource(world, type_id, ui, name, &type_registry);
@@ -119,7 +123,10 @@ pub fn ui_for_resources(world: &mut World, ui: &mut egui::Ui) {
 }
 
 /// Display the resource `R`
-pub fn ui_for_resource<R: Resource + Reflect>(world: &mut World, ui: &mut egui::Ui) {
+pub fn ui_for_resource<R: Resource<Mutability = Mutable> + Reflect>(
+    world: &mut World,
+    ui: &mut egui::Ui,
+) {
     let type_registry = world.resource::<AppTypeRegistry>().0.clone();
     let type_registry = type_registry.read();
 
@@ -127,7 +134,7 @@ pub fn ui_for_resource<R: Resource + Reflect>(world: &mut World, ui: &mut egui::
     let Some((mut resource, world_view)) =
         RestrictedWorldView::new(world).split_off_resource_typed::<R>()
     else {
-        errors::resource_does_not_exist(ui, &pretty_type_name::<R>());
+        errors::nonexistent_resource(ui, &pretty_type_name::<R>());
         return;
     };
     let mut queue = CommandQueue::default();
@@ -159,7 +166,7 @@ pub fn ui_for_all_assets(world: &mut World, ui: &mut egui::Ui) {
             )
         })
         .collect();
-    assets.sort_by(|(name_a, ..), (name_b, ..)| name_a.cmp(name_b));
+    assets.sort_by_key(|(name_a, ..)| *name_a);
     for (name, type_id) in assets {
         ui.collapsing(name, |ui| {
             by_type_id::ui_for_assets(world, type_id, ui, &type_registry);
@@ -178,7 +185,7 @@ pub fn ui_for_assets<A: Asset + Reflect>(world: &mut World, ui: &mut egui::Ui) {
     let Some((mut assets, world_view)) =
         RestrictedWorldView::new(world).split_off_resource_typed::<Assets<A>>()
     else {
-        errors::resource_does_not_exist(ui, &pretty_type_name::<Assets<A>>());
+        errors::nonexistent_resource(ui, &pretty_type_name::<Assets<A>>());
         return;
     };
 
@@ -189,7 +196,7 @@ pub fn ui_for_assets<A: Asset + Reflect>(world: &mut World, ui: &mut egui::Ui) {
     };
 
     let mut assets: Vec<_> = assets.iter_mut().collect();
-    assets.sort_by(|(a, _), (b, _)| a.cmp(b));
+    assets.sort_by_key(|(a, _)| *a);
     for (handle_id, asset) in assets {
         let id = egui::Id::new(handle_id);
 
@@ -213,12 +220,12 @@ pub fn ui_for_state<T: FreelyMutableState + Reflect>(world: &mut World, ui: &mut
     let Some((state, world_view)) =
         RestrictedWorldView::new(world).split_off_resource_typed::<State<T>>()
     else {
-        errors::state_does_not_exist(ui, &pretty_type_name::<T>());
+        errors::nonexistent_state(ui, &pretty_type_name::<T>());
         return;
     };
     let Some((mut next_state, world_view)) = world_view.split_off_resource_typed::<NextState<T>>()
     else {
-        errors::state_does_not_exist(ui, &pretty_type_name::<T>());
+        errors::nonexistent_state(ui, &pretty_type_name::<T>());
         return;
     };
     let mut queue = CommandQueue::default();
@@ -272,6 +279,9 @@ pub fn ui_for_entities_filtered<F>(
 ) where
     F: EntityFilter,
 {
+    let type_registry = world.resource::<AppTypeRegistry>().0.clone();
+    let type_registry = type_registry.read();
+
     let mut root_entities = world.query_filtered::<Entity, F::StaticFilter>();
     let mut entities = root_entities.iter(world).collect::<Vec<_>>();
 
@@ -289,14 +299,25 @@ pub fn ui_for_entities_filtered<F>(
             .id_salt(id)
             .show(ui, |ui| {
                 if with_children {
-                    ui_for_entity_with_getter(world, entity, ui, id, filter, &|world, entity| {
-                        world
-                            .get::<Children>(entity)
-                            .map(|children| children.iter().collect())
-                    });
+                    ui_for_entity_with_children_inner(
+                        world,
+                        entity,
+                        ui,
+                        id,
+                        &type_registry,
+                        filter,
+                        &|world, entity| filter.get_children(world, entity),
+                    );
                 } else {
                     let mut queue = CommandQueue::default();
-                    ui_for_entity_components(&mut world.into(), Some(&mut queue), entity, ui, id);
+                    ui_for_entity_components(
+                        &mut world.into(),
+                        Some(&mut queue),
+                        entity,
+                        ui,
+                        id,
+                        &type_registry,
+                    );
                     queue.apply(world);
                 }
             });
@@ -328,14 +349,17 @@ pub trait EntityFilter {
     }
 
     /// Get children entities for the given entity
-    fn get_children(&self, world: &World, entity: Entity) -> Option<Vec<Entity>>;
+    fn get_children(&self, world: &World, entity: Entity) -> Option<Vec<Entity>> {
+        default_children(world, entity)
+    }
 
     /// Returns true if entity matches the filter term
     fn filter_entity(&self, world: &mut World, entity: Entity) -> bool;
 }
 
 #[derive(Debug)]
-pub struct Filter<F: QueryFilter = Without<ChildOf>> {
+#[non_exhaustive]
+pub struct Filter<F: QueryFilter = (Without<ChildOf>, Without<IsResource>)> {
     pub word: String,
     pub is_fuzzy: bool,
     pub show_observers: bool,
@@ -352,6 +376,12 @@ impl<F: QueryFilter + Clone> Clone for Filter<F> {
             get_children: self.get_children,
             marker: PhantomData,
         }
+    }
+}
+
+impl Default for Filter<(Without<ChildOf>, Without<IsResource>)> {
+    fn default() -> Self {
+        Filter::no_observers()
     }
 }
 
@@ -410,7 +440,6 @@ impl<F: QueryFilter> Filter<F> {
                 });
                 hide_observers
             };
-
             // filter kind
             let is_fuzzy = {
                 let id = id.with("is_fuzzy");
@@ -451,7 +480,18 @@ impl<F: QueryFilter> Filter<F> {
         .inner
     }
 
-    /// empty filter which does nothing
+    /// No filter word, not fuzzy, no observers
+    pub fn no_observers() -> Self {
+        Self {
+            word: String::from(""),
+            is_fuzzy: false,
+            show_observers: false,
+            get_children: None,
+            marker: PhantomData,
+        }
+    }
+
+    /// No filter word, not fuzzy, including observers
     pub fn all() -> Self {
         Self {
             word: String::from(""),
@@ -482,13 +522,7 @@ impl<F: QueryFilter> EntityFilter for Filter<F> {
     }
 
     fn get_children(&self, world: &World, entity: Entity) -> Option<Vec<Entity>> {
-        if let Some(getter) = self.get_children {
-            getter(world, entity)
-        } else {
-            world
-                .get::<Children>(entity)
-                .map(|children| children.iter().collect())
-        }
+        self.get_children.unwrap_or(default_children)(world, entity)
     }
 }
 
@@ -505,11 +539,8 @@ where
 {
     let name = guess_entity_name(world, entity);
 
-    let is_hidden_observer = !show_observers
-        && world
-            .query::<&observer::ObserverState>()
-            .get(world, entity)
-            .is_ok();
+    let is_hidden_observer =
+        !show_observers && world.query::<&Observer>().get(world, entity).is_ok();
 
     let self_matches = if is_fuzzy {
         let matcher = SkimMatcherV2::default();
@@ -537,25 +568,31 @@ where
 
 /// Display the given entity with all its components and children
 pub fn ui_for_entity_with_children(world: &mut World, entity: Entity, ui: &mut egui::Ui) {
+    let type_registry = world.resource::<AppTypeRegistry>().0.clone();
+    let type_registry = type_registry.read();
+
     let entity_name = guess_entity_name(world, entity);
     ui.label(entity_name);
 
-    let filter: Filter = Filter::all();
-    ui_for_entity_with_getter(
+    ui_for_entity_with_children_inner(
         world,
         entity,
         ui,
         egui::Id::new(entity),
-        &filter,
-        &|world, entity| {
-            world
-                .get::<Children>(entity)
-                .map(|children| children.iter().collect())
-        },
-    );
+        &type_registry,
+        &Filter::default(),
+        &default_children,
+    )
 }
 
-pub fn ui_for_entity_with_getter<F, G>(
+fn default_children(world: &World, entity: Entity) -> Option<Vec<Entity>> {
+    world
+        .get::<Children>(entity)
+        .map(|children| children.iter().collect())
+}
+
+/// Display an entity and its descendants using a custom relationship.
+pub fn ui_for_entity_with_getter<F: EntityFilter, G>(
     world: &mut World,
     entity: Entity,
     ui: &mut egui::Ui,
@@ -563,13 +600,44 @@ pub fn ui_for_entity_with_getter<F, G>(
     filter: &F,
     get_children: &G,
 ) where
+    G: Fn(&World, Entity) -> Option<Vec<Entity>>,
+{
+    let registry = world.resource::<AppTypeRegistry>().0.clone();
+    ui_for_entity_with_children_inner(
+        world,
+        entity,
+        ui,
+        id,
+        &registry.read(),
+        filter,
+        get_children,
+    );
+}
+
+fn ui_for_entity_with_children_inner<F, G>(
+    world: &mut World,
+    entity: Entity,
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    type_registry: &TypeRegistry,
+    filter: &F,
+    get_children: &G,
+) where
     F: EntityFilter,
     G: Fn(&World, Entity) -> Option<Vec<Entity>>,
 {
     let mut queue = CommandQueue::default();
-    ui_for_entity_components(&mut world.into(), Some(&mut queue), entity, ui, id);
+    ui_for_entity_components(
+        &mut world.into(),
+        Some(&mut queue),
+        entity,
+        ui,
+        id,
+        type_registry,
+    );
 
-    if let Some(mut children) = get_children(&world, entity)
+    let children = get_children(world, entity);
+    if let Some(mut children) = children
         && !children.is_empty()
     {
         filter.filter_entities(world, &mut children);
@@ -583,7 +651,15 @@ pub fn ui_for_entity_with_getter<F, G>(
                 .show(ui, |ui| {
                     ui.label(&child_entity_name);
 
-                    ui_for_entity_with_getter(world, child, ui, id, filter, get_children);
+                    ui_for_entity_with_children_inner(
+                        world,
+                        child,
+                        ui,
+                        id,
+                        type_registry,
+                        filter,
+                        get_children,
+                    );
                 });
         }
     }
@@ -593,6 +669,9 @@ pub fn ui_for_entity_with_getter<F, G>(
 
 /// Display the components of the given entity
 pub fn ui_for_entity(world: &mut World, entity: Entity, ui: &mut egui::Ui) {
+    let type_registry = world.resource::<AppTypeRegistry>().0.clone();
+    let type_registry = type_registry.read();
+
     let entity_name = guess_entity_name(world, entity);
     ui.label(entity_name);
 
@@ -603,6 +682,7 @@ pub fn ui_for_entity(world: &mut World, entity: Entity, ui: &mut egui::Ui) {
         entity,
         ui,
         egui::Id::new(entity),
+        &type_registry,
     );
     queue.apply(world);
 }
@@ -614,11 +694,10 @@ pub(crate) fn ui_for_entity_components(
     entity: Entity,
     ui: &mut egui::Ui,
     id: egui::Id,
+    type_registry: &TypeRegistry,
 ) {
-    let type_registry = world.get_resource_mut::<AppTypeRegistry>().unwrap().clone();
-    let type_registry = type_registry.read();
     let Ok(components) = components_of_entity(world, entity) else {
-        errors::entity_does_not_exist(ui, entity);
+        errors::nonexistent_entity(ui, entity);
         return;
     };
 
@@ -628,7 +707,7 @@ pub(crate) fn ui_for_entity_components(
         let header = egui::CollapsingHeader::new(&name).id_salt(id);
 
         let Some(component_type_id) = component_type_id else {
-            header.show(ui, |ui| errors::no_type_id(ui, &name));
+            header.show(ui, |ui| errors::missing_type_id(ui, &name));
             continue;
         };
 
@@ -657,16 +736,21 @@ pub(crate) fn ui_for_entity_components(
         let value = match component_view.get_entity_component_reflect(
             entity,
             component_type_id,
-            &type_registry,
+            type_registry,
         ) {
             Ok(value) => value,
             Err(e) => {
                 ui.indent(id, |ui| {
                     let response = ui.label(egui::RichText::new(&name).underline());
-                    response.on_hover_ui(|ui| errors::show_error(e, ui, &name));
+                    response.on_hover_ui(|ui| errors::no_access(e, ui, &name));
                 });
                 continue;
             }
+        };
+
+        let changed_by = match &value {
+            ReflectBorrow::Mutable(val) => val.changed_by().into_option(),
+            ReflectBorrow::Immutable(_) => None,
         };
 
         if value.is_changed() {
@@ -677,7 +761,7 @@ pub(crate) fn ui_for_entity_components(
         let _response = header.show(ui, |ui| {
             ui.reset_style();
 
-            let mut env = InspectorUi::for_bevy(&type_registry, &mut cx);
+            let mut env = InspectorUi::for_bevy(type_registry, &mut cx);
             let id = id.with(component_id);
             let options = &();
 
@@ -703,8 +787,35 @@ pub(crate) fn ui_for_entity_components(
             };
         });
 
+        let response = _response.header_response;
+
+        if let Some(location) = changed_by {
+            response.context_menu(|ui| {
+                ui.label("Last change:");
+                let path = Path::new(location.file());
+                let pretty = utils::trim_cargo_registry_path(path);
+
+                if ui
+                    .button(format!(
+                        "{}:{}:{}",
+                        pretty.as_deref().unwrap_or(path).display(),
+                        location.line(),
+                        location.column()
+                    ))
+                    .clicked()
+                {
+                    if let Err(e) = utils::open_file_at(location) {
+                        bevy_log::error!("Failed to open last change location: {}", e);
+                    } else {
+                        bevy_log::info!("Successfully opened {location}");
+                    }
+                }
+            });
+        }
+
         #[cfg(feature = "documentation")]
-        crate::egui_utils::show_docs(_response.header_response, type_docs);
+        crate::egui_utils::show_docs(response, type_docs);
+
         ui.reset_style();
     }
 }
@@ -742,11 +853,12 @@ fn components_of_entity(
     let archetype = entity_ref.archetype();
     let mut components: Vec<_> = archetype
         .components()
+        .iter()
         .map(|component_id| {
-            let info = world.world().components().get_info(component_id).unwrap();
-            let name = pretty_type_name_str(info.name());
+            let info = world.world().components().get_info(*component_id).unwrap();
+            let name = pretty_type_name_str(&info.name().to_string());
 
-            (name, component_id, info.type_id(), info.layout().size())
+            (name, *component_id, info.type_id(), info.layout().size())
         })
         .collect();
     components.sort_by(|(name_a, ..), (name_b, ..)| name_a.cmp(name_b));
@@ -767,7 +879,7 @@ pub fn ui_for_entities_shared_components(
     };
 
     let Ok(mut components) = components_of_entity(&mut world.into(), first) else {
-        return errors::entity_does_not_exist(ui, first);
+        return errors::nonexistent_entity(ui, first);
     };
 
     for &entity in entities.iter().skip(1) {
@@ -796,7 +908,7 @@ pub fn ui_for_entities_shared_components(
                     return;
                 }
                 let Some(component_type_id) = component_type_id else {
-                    return errors::no_type_id(ui, &name);
+                    return errors::missing_type_id(ui, &name);
                 };
 
                 let mut values = Vec::with_capacity(entities.len());
@@ -819,7 +931,7 @@ pub fn ui_for_entities_shared_components(
                             values.push(value);
                         }
                         Err(error) => {
-                            errors::show_error(error, ui, &name);
+                            errors::no_access(error, ui, &name);
                             return;
                         }
                     }
@@ -862,7 +974,7 @@ pub mod by_type_id {
     };
 
     use super::{
-        errors::{self, name_of_type},
+        errors::{self, typeid_name},
         handle_name,
     };
 
@@ -890,7 +1002,7 @@ pub mod by_type_id {
                 .get_resource_reflect_mut_by_id(resource_type_id, type_registry)
             {
                 Ok(resource) => resource,
-                Err(err) => return errors::show_error(err, ui, name_of_type),
+                Err(err) => return errors::no_access(err, ui, name_of_type),
             };
 
             let changed = env.ui_for_reflect(
@@ -917,52 +1029,86 @@ pub mod by_type_id {
         let Some(registration) = type_registry.get(asset_type_id) else {
             return crate::reflect_inspector::errors::not_in_type_registry(
                 ui,
-                &name_of_type(asset_type_id, type_registry),
+                &typeid_name(asset_type_id, type_registry),
             );
         };
         let Some(reflect_asset) = registration.data::<ReflectAsset>() else {
-            return errors::no_type_data(
+            return errors::missing_typedata(
                 ui,
-                &name_of_type(asset_type_id, type_registry),
+                &typeid_name(asset_type_id, type_registry),
                 "ReflectAsset",
             );
         };
         let Some(reflect_handle) =
             type_registry.get_type_data::<ReflectHandle>(reflect_asset.handle_type_id())
         else {
-            return errors::no_type_data(
+            return errors::missing_typedata(
                 ui,
-                &name_of_type(reflect_asset.handle_type_id(), type_registry),
+                &typeid_name(reflect_asset.handle_type_id(), type_registry),
                 "ReflectHandle",
             );
         };
 
         let ids: Vec<_> = reflect_asset.ids(world).collect();
 
-        // Create a context with access to the entire world. Displaying the `Handle<T>` will short circuit into
-        // displaying the T with a world view excluding Assets<T>.
-        let world_view = RestrictedWorldView::new(world);
-        let mut queue = CommandQueue::default();
-        let mut cx = Context {
-            world: Some(world_view),
-            queue: Some(&mut queue),
-        };
-
         for handle_id in ids {
             let id = egui::Id::new(handle_id);
-            let mut handle = reflect_handle
-                .typed(UntypedHandle::Weak(handle_id))
-                .into_partial_reflect();
 
-            egui::CollapsingHeader::new(handle_name(handle_id, asset_server.as_ref()))
-                .id_salt(id)
-                .show(ui, |ui| {
-                    let mut env = InspectorUi::for_bevy(type_registry, &mut cx);
-                    env.ui_for_reflect_with_options(&mut *handle, ui, id, &());
-                });
+            // If we have a `Uuid` asset handle, we can obtain a `Handle<T>`,
+            // which can be useful e.g. for `Handle<Image>` which has its own explicit egui UI.
+            if let UntypedAssetId::Uuid { uuid, type_id } = handle_id {
+                let mut handle = reflect_handle
+                    .typed(UntypedHandle::Uuid { uuid, type_id })
+                    .into_partial_reflect();
+
+                // Create a context with access to the entire world. Displaying the `Handle<T>` will short circuit into
+                // displaying the T with a world view excluding Assets<T>.
+                let mut queue = CommandQueue::default();
+                let mut cx = Context {
+                    world: Some(RestrictedWorldView::new(world)),
+                    queue: Some(&mut queue),
+                };
+
+                egui::CollapsingHeader::new(handle_name(handle_id, asset_server.as_ref()))
+                    .id_salt(id)
+                    .show(ui, |ui| {
+                        let mut env = InspectorUi::for_bevy(type_registry, &mut cx);
+                        env.ui_for_reflect_with_options(&mut *handle, ui, id, &());
+                    });
+
+                queue.apply(world);
+            }
+            // in the general case, we currently cannot cast get a `Handle<T>` through
+            // `ReflectAsset`/`ReflectHandle`. But we can still get the `&mut T`
+            // and inspect that (which works for e.g. `StandardMaterial`).
+            else {
+                let mut world_view = RestrictedWorldView::new(world);
+                let (asset_world, rest_world) =
+                    world_view.split_off_resource(reflect_asset.assets_resource_type_id());
+
+                // # SAFETY:
+                // - The world cell has unique access to `Assets<T>`
+                // - We only call this once, so no overlapping references possible
+                let data = unsafe {
+                    reflect_asset
+                        .get_unchecked_mut(asset_world.world(), handle_id)
+                        .unwrap()
+                };
+
+                let mut queue = CommandQueue::default();
+                let mut cx = Context {
+                    world: Some(rest_world),
+                    queue: Some(&mut queue),
+                };
+
+                egui::CollapsingHeader::new(handle_name(handle_id, asset_server.as_ref()))
+                    .id_salt(id)
+                    .show(ui, |ui| {
+                        let mut env = InspectorUi::for_bevy(type_registry, &mut cx);
+                        env.ui_for_reflect_with_options(data, ui, id, &());
+                    });
+            }
         }
-
-        queue.apply(world)
     }
 
     /// Display a given asset by handle and asset [`TypeId`]
@@ -976,14 +1122,14 @@ pub mod by_type_id {
         let Some(registration) = type_registry.get(asset_type_id) else {
             crate::reflect_inspector::errors::not_in_type_registry(
                 ui,
-                &name_of_type(asset_type_id, type_registry),
+                &typeid_name(asset_type_id, type_registry),
             );
             return false;
         };
         let Some(reflect_asset) = registration.data::<ReflectAsset>() else {
-            errors::no_type_data(
+            errors::missing_typedata(
                 ui,
-                &name_of_type(asset_type_id, type_registry),
+                &typeid_name(asset_type_id, type_registry),
                 "ReflectAsset",
             );
             return false;
@@ -991,9 +1137,9 @@ pub mod by_type_id {
         let Some(reflect_handle) =
             type_registry.get_type_data::<ReflectHandle>(reflect_asset.handle_type_id())
         else {
-            errors::no_type_data(
+            errors::missing_typedata(
                 ui,
-                &name_of_type(reflect_asset.handle_type_id(), type_registry),
+                &typeid_name(reflect_asset.handle_type_id(), type_registry),
                 "ReflectHandle",
             );
             return false;
@@ -1011,16 +1157,21 @@ pub mod by_type_id {
         };
 
         let id = egui::Id::new(handle);
-        let mut handle = reflect_handle
-            .typed(UntypedHandle::Weak(handle))
-            .into_partial_reflect();
 
-        let mut env = InspectorUi::for_bevy(type_registry, &mut cx);
-        let changed = env.ui_for_reflect_with_options(&mut *handle, ui, id, &());
+        if let UntypedAssetId::Uuid { uuid, type_id } = handle {
+            let mut handle = reflect_handle
+                .typed(UntypedHandle::Uuid { uuid, type_id })
+                .into_partial_reflect();
 
-        queue.apply(world);
+            let mut env = InspectorUi::for_bevy(type_registry, &mut cx);
+            let changed = env.ui_for_reflect_with_options(&mut *handle, ui, id, &());
 
-        changed
+            queue.apply(world);
+
+            changed
+        } else {
+            false
+        }
     }
 }
 
@@ -1067,7 +1218,7 @@ pub mod short_circuit {
 
     use crate::reflect_inspector::{Context, InspectorUi, ProjectorReflect};
 
-    use super::errors::{self, name_of_type};
+    use super::errors::{self, typeid_name};
 
     pub fn short_circuit(
         env: &mut InspectorUi,
@@ -1090,9 +1241,9 @@ pub mod short_circuit {
                 .type_registry
                 .get_type_data::<ReflectAsset>(reflect_handle.asset_type_id())
             else {
-                errors::no_type_data(
+                errors::missing_typedata(
                     ui,
-                    &name_of_type(reflect_handle.asset_type_id(), env.type_registry),
+                    &typeid_name(reflect_handle.asset_type_id(), env.type_registry),
                     "ReflectAsset",
                 );
                 return Some(false);
@@ -1116,11 +1267,11 @@ pub mod short_circuit {
                 );
                 let asset_value =
                 // SAFETY: the world allows mutable access to `Assets<T>`
-                unsafe { reflect_asset.get_unchecked_mut(world.world(), handle) };
+                unsafe { reflect_asset.get_unchecked_mut(world.world(), &handle) };
                 match asset_value {
                     Some(value) => value,
                     None => {
-                        errors::dead_asset_handle(ui, handle_id);
+                        errors::nonexistent_asset_handle(ui, handle_id);
                         return Some(false);
                     }
                 }
@@ -1165,9 +1316,9 @@ pub mod short_circuit {
                 .type_registry
                 .get_type_data::<ReflectAsset>(reflect_handle.asset_type_id())
             else {
-                errors::no_type_data(
+                errors::missing_typedata(
                     ui,
-                    &name_of_type(reflect_handle.asset_type_id(), env.type_registry),
+                    &typeid_name(reflect_handle.asset_type_id(), env.type_registry),
                     "ReflectAsset",
                 );
                 return Some(false);
@@ -1212,11 +1363,11 @@ pub mod short_circuit {
                     );
                     let asset_value =
                         // SAFETY: the world allows mutable access to `Assets<T>`
-                        unsafe { reflect_asset.get_unchecked_mut(world.world(), handle) };
+                        unsafe { reflect_asset.get_unchecked_mut(world.world(), &handle) };
                     match asset_value {
                         Some(value) => value,
                         None => {
-                            errors::dead_asset_handle(ui, handle_id);
+                            errors::nonexistent_asset_handle(ui, handle_id);
                             return Some(false);
                         }
                     }
@@ -1270,9 +1421,9 @@ pub mod short_circuit {
                 .type_registry
                 .get_type_data::<ReflectAsset>(reflect_handle.asset_type_id())
             else {
-                errors::no_type_data(
+                errors::missing_typedata(
                     ui,
-                    &name_of_type(reflect_handle.asset_type_id(), env.type_registry),
+                    &typeid_name(reflect_handle.asset_type_id(), env.type_registry),
                     "ReflectAsset",
                 );
                 return Some(());
@@ -1296,11 +1447,11 @@ pub mod short_circuit {
                 assert!(
                     assets_view.allows_access_to_resource(reflect_asset.assets_resource_type_id())
                 );
-                let asset_value = reflect_asset.get(interior_mutable_world, handle);
+                let asset_value = reflect_asset.get(interior_mutable_world, &handle);
                 match asset_value {
                     Some(value) => value,
                     None => {
-                        errors::dead_asset_handle(ui, handle_id);
+                        errors::nonexistent_asset_handle(ui, handle_id);
                         return Some(());
                     }
                 }
@@ -1331,3 +1482,33 @@ pub mod short_circuit {
 }
 
 pub use crate::utils::guess_entity_name::guess_entity_name;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Component)]
+    struct CustomChildren(Vec<Entity>);
+
+    #[test]
+    fn filter_follows_custom_and_standard_children() {
+        let mut world = World::new();
+        let branch = world.spawn(Name::new("branch")).id();
+        world.spawn((Name::new("needle"), ChildOf(branch)));
+        let root = world
+            .spawn((Name::new("root"), CustomChildren(vec![branch])))
+            .id();
+        let mut filter = Filter::default();
+        filter.word = "needle".into();
+        assert!(!filter.filter_entity(&mut world, root));
+        filter.get_children = Some(|world, entity| {
+            world
+                .get::<CustomChildren>(entity)
+                .map(|children| children.0.clone())
+                .or_else(|| default_children(world, entity))
+        });
+        assert!(filter.filter_entity(&mut world, root));
+        filter.word = "missing".into();
+        assert!(!filter.filter_entity(&mut world, root));
+    }
+}

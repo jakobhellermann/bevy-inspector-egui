@@ -4,8 +4,9 @@ use crate::{
     reflect_inspector::{InspectorUi, ProjectorReflect, errors::no_multiedit},
     utils::pretty_type_name,
 };
+use bevy_ecs::name::Name;
 use bevy_platform::time::Instant;
-use bevy_reflect::{FromType, PartialReflect, Reflect, TypePath, TypeRegistry};
+use bevy_reflect::{CreateTypeData, PartialReflect, Reflect, TypePath, TypeRegistry};
 use std::{
     any::{Any, TypeId},
     borrow::Cow,
@@ -144,8 +145,8 @@ pub struct InspectorEguiImpl {
     fn_many: InspectorEguiImplFnMany,
 }
 
-impl<T: InspectorPrimitive> FromType<T> for InspectorEguiImpl {
-    fn from_type() -> Self {
+impl<T: InspectorPrimitive> CreateTypeData<T> for InspectorEguiImpl {
+    fn create_type_data(_input: ()) -> Self {
         InspectorEguiImpl::of_with_many::<T>(many_unimplemented::<T>)
     }
 }
@@ -224,7 +225,7 @@ fn many_unimplemented<T: Any>(
     false
 }
 
-fn add<T: InspectorPrimitive + TypePath + PartialEq + Clone>(type_registry: &mut TypeRegistry) {
+fn add<T: InspectorPrimitive + TypePath>(type_registry: &mut TypeRegistry) {
     type_registry.register_type_data::<T, InspectorEguiImpl>();
 }
 fn add_of_with_many<T: InspectorPrimitive>(
@@ -266,6 +267,7 @@ pub fn register_std_impls(type_registry: &mut TypeRegistry) {
     add_of_with_many::<usize>(type_registry, std_impls::number_ui_many::<usize>);
     add::<bool>(type_registry);
     add::<String>(type_registry);
+    type_registry.register::<Cow<str>>();
     add::<Cow<str>>(type_registry);
     type_registry.register::<PathBuf>();
     add::<PathBuf>(type_registry);
@@ -316,20 +318,34 @@ pub fn register_glam_impls(type_registry: &mut TypeRegistry) {
 /// Register [`InspectorEguiImpl`]s for `bevy` types
 #[rustfmt::skip]
 pub fn register_bevy_impls(type_registry: &mut TypeRegistry) {
+    type_registry.register::<bevy_ecs::entity::Entity>();
     add_of_with_many::<bevy_ecs::entity::Entity>(type_registry, many_unimplemented::<bevy_ecs::entity::Entity>);
     add::<bevy_color::Color>(type_registry);
+    add::<bevy_color::Srgba>(type_registry);
+    add::<bevy_color::LinearRgba>(type_registry);
+    add::<bevy_color::Hsla>(type_registry);
+    add::<bevy_color::Hsva>(type_registry);
 
-    #[cfg(feature = "bevy_render")] 
+    #[cfg(feature = "bevy_camera")]
     {
-      add_of_with_many::<bevy_asset::Handle<bevy_render::mesh::Mesh>>(type_registry, many_unimplemented::<bevy_asset::Handle<bevy_render::mesh::Mesh>>);
-      add::<bevy_render::view::RenderLayers>(type_registry);
+        type_registry.register::<bevy_camera::visibility::RenderLayers>();
+        add::<bevy_camera::visibility::RenderLayers>(type_registry);
+    }
+    #[cfg(feature = "bevy_mesh")]
+    {
+        add_of_with_many::<bevy_asset::Handle<bevy_mesh::Mesh>>(type_registry, many_unimplemented::<bevy_asset::Handle<bevy_mesh::Mesh>>);
     }
     #[cfg(feature = "bevy_image")]
     {
-      add_of_with_many::<bevy_asset::Handle<bevy_image::Image>>(type_registry, many_unimplemented::<bevy_asset::Handle<bevy_image::Image>>);
+        add_of_with_many::<bevy_asset::Handle<bevy_image::Image>>(type_registry, many_unimplemented::<bevy_asset::Handle<bevy_image::Image>>);
+    }
+    #[cfg(feature = "bevy_gizmos")]
+    {
+        add::<bevy_gizmos::config::GizmoConfigStore>(type_registry);
     }
 
     add::<uuid::Uuid>(type_registry);
+    add::<Name>(type_registry);
 }
 
 pub(crate) fn change_slider<T>(

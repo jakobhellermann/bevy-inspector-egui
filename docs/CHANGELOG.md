@@ -1,5 +1,38 @@
 # Changelog
 
+## Version 0.38.0
+- update to `bevy` 0.20 (@taboky-dev)
+- add a UI impl for `Name`
+
+## Version 0.37.0
+- update to `bevy` 0.19, `bevy_egui` 0.40 (@taboky-dev)
+- use unmultiplied LinearRgba (@NthMetal)
+- fix compile error when bevy doesn't include bevy_mikktspace (@Person-93)
+- properly exclude Observers again (@jsnelling)
+- make `Filter` type non-exhaustive and provider `::all`, `::no_observers`, `Default::default()`
+- reorganize features: (inspired by @taboky-dev)
+  - make `bevy_camera`, `bevy_mesh` and `bevy_light` optional
+  - add `2d`, `3d` collections for enabling the relevant features with `bevy-inspector-egui = { default-features = false, features = ["2d"] }`
+
+## Version 0.36.0
+- update to `bevy` 0.18, `bevy_egui` 0.39
+- fix bug in editing of hashmaps #294 (@vultix)
+- add ability to show color picker ui for color types like `LinearRgba` instead of just `Color`
+- document and expose the `bevy_inspector::errors` module as utilities for custom inspector UI errors
+- fix the unintended inclusion of all `bevy_egui` features
+
+## Version 0.35.0
+- update to `egui` 0.33
+
+## Version 0.34.1
+- add `bevy_gizmos` feature for inspecting `GizmoConfigGroup`
+
+## Version 0.34.0
+- update to `bevy` 0.17 / `bevy_egui` 0.37
+- `egui_dock` example: use `transform-gizmo-bevy`
+- when `bevy/track_location` is enabled, you can right click components to jump to the code location of the last change
+- remove the "Show observers" checkbox, as those are now marked as internal
+
 ## Version 0.33.1
 - add checkbox for whether observers should be displayed by @Rezan7CC [(#279)](https://github.com/jakobhellermann/bevy-inspector-egui/pull/279)
 

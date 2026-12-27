@@ -53,9 +53,9 @@ fn insert_options_enum<T: 'static>(
             };
             let variant_index = info.index_of(variant).unwrap();
             let field_index = match info.variant_at(variant_index).unwrap() {
-                bevy_reflect::VariantInfo::Struct(strukt) => strukt.index_of(field).unwrap(),
-                bevy_reflect::VariantInfo::Tuple(_) => field.parse().unwrap(),
-                bevy_reflect::VariantInfo::Unit(_) => unreachable!(),
+                bevy_reflect::enums::VariantInfo::Struct(strukt) => strukt.index_of(field).unwrap(),
+                bevy_reflect::enums::VariantInfo::Tuple(_) => field.parse().unwrap(),
+                bevy_reflect::enums::VariantInfo::Unit(_) => unreachable!(),
             };
             options.insert_boxed(
                 Target::VariantField {
@@ -161,6 +161,15 @@ pub fn register_default_options(type_registry: &mut TypeRegistry) {
         ],
     );
 
+    type_registry.register::<bevy_time::Virtual>();
+    insert_options_struct::<bevy_time::Virtual>(
+        type_registry,
+        &[
+            ("relative_speed", &NumberOptions::<f64>::positive()),
+            ("effective_speed", &NumberOptions::<f64>::positive()),
+        ],
+    );
+
     #[cfg(feature = "bevy_render")]
     {
         #[rustfmt::skip]
@@ -189,17 +198,13 @@ pub fn register_default_options(type_registry: &mut TypeRegistry) {
         );
     }
 
-    #[cfg(feature = "bevy_pbr")]
+    #[cfg(feature = "bevy_light")]
     {
-        #[rustfmt::skip]
-        insert_options_struct::<bevy_pbr::AmbientLight>(
+        insert_options_struct::<bevy_light::AmbientLight>(
             type_registry,
-            &[
-                ("brightness", &NumberOptions::<f32>::positive()),
-            ],
+            &[("brightness", &NumberOptions::<f32>::positive())],
         );
-
-        insert_options_struct::<bevy_pbr::PointLight>(
+        insert_options_struct::<bevy_light::PointLight>(
             type_registry,
             &[
                 ("intensity", &NumberOptions::<f32>::positive()),
@@ -208,14 +213,23 @@ pub fn register_default_options(type_registry: &mut TypeRegistry) {
             ],
         );
 
-        #[rustfmt::skip]
-        insert_options_struct::<bevy_pbr::DirectionalLight>(
+        insert_options_struct::<bevy_light::DirectionalLight>(
             type_registry,
-            &[
-                ("illuminance", &NumberOptions::<f32>::positive()),
-            ],
+            &[("illuminance", &NumberOptions::<f32>::positive())],
         );
 
+        #[rustfmt::skip]
+        insert_options_enum::<bevy_light::cluster::ClusterConfig>(
+            type_registry,
+            &[
+                ("FixedZ", "z_slices", &NumberOptions::<u32>::at_least(1)),
+                ("XYZ", "dimensions", &NumberOptions::<bevy_math::UVec3>::at_least(bevy_math::UVec3::ONE)),
+            ],
+        );
+    }
+
+    #[cfg(feature = "bevy_pbr")]
+    {
         #[rustfmt::skip]
         insert_options_struct::<bevy_pbr::StandardMaterial>(
             type_registry,
@@ -226,33 +240,25 @@ pub fn register_default_options(type_registry: &mut TypeRegistry) {
                 ("depth_bias", &NumberOptions::<f32>::positive()),
             ],
         );
-
-        #[rustfmt::skip]
-        insert_options_enum::<bevy_pbr::ClusterConfig>(
-            type_registry,
-            &[
-                ("FixedZ", "z_slices", &NumberOptions::<u32>::at_least(1)),
-                ("XYZ", "dimensions", &NumberOptions::<bevy_math::UVec3>::at_least(bevy_math::UVec3::ONE)),
-            ],
-        );
     }
 
     #[rustfmt::skip]
-    #[cfg(feature = "bevy_core_pipeline")]
-    insert_options_enum::<bevy_core_pipeline::core_3d::Camera3dDepthLoadOp>(
+    #[cfg(feature = "bevy_camera")]
+    insert_options_enum::<bevy_camera::Camera3dDepthLoadOp>(
         type_registry,
         &[
             ("Clear", "0", &NumberOptions::<f32>::normalized()),
         ],
     );
 
-    type_registry.register::<bevy_time::Virtual>();
-
-    insert_options_struct::<bevy_time::Virtual>(
+    #[rustfmt::skip]
+    #[cfg(feature = "bevy_core_pipeline")]
+    insert_options_struct::<bevy_core_pipeline::oit::OrderIndependentTransparencySettings>(
         type_registry,
         &[
-            ("relative_speed", &NumberOptions::<f64>::positive()),
-            ("effective_speed", &NumberOptions::<f64>::positive()),
+            ("sorted_fragment_max_count", &NumberOptions::<u32>::at_least(1)),
+            ("fragments_per_pixel_average", &NumberOptions::<f32>::positive()),
+            ("alpha_threshold", &NumberOptions::<f32>::normalized()),
         ],
     );
 }

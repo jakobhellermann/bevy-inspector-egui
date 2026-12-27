@@ -17,6 +17,7 @@ pub fn is_reflect_ignore_field(field: &syn::Field) -> bool {
     field.attrs.iter().any(is_reflect_ignore)
 }
 
+#[allow(clippy::large_enum_variant)]
 pub enum InspectorAttribute {
     Assignment(syn::Member, syn::Expr),
     Tag(syn::Member),
@@ -40,7 +41,7 @@ impl InspectorAttribute {
 
 fn parse_inspectable_attributes(
     input: syn::parse::ParseStream,
-) -> syn::Result<impl Iterator<Item = InspectorAttribute>> {
+) -> syn::Result<impl Iterator<Item = InspectorAttribute> + use<>> {
     let parse_attribute = |input: syn::parse::ParseStream| {
         let ident: syn::Member = input.parse()?;
         if input.peek(syn::Token![=]) {

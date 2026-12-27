@@ -11,6 +11,7 @@ use std::{marker::PhantomData, sync::Mutex};
 use crate::{bevy_inspector::Filter, utils::pretty_type_name};
 use bevy_app::Plugin;
 use bevy_asset::Asset;
+use bevy_ecs::component::Mutable;
 use bevy_ecs::{prelude::*, query::QueryFilter, schedule::BoxedCondition};
 use bevy_egui::{EguiContext, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext};
 use bevy_reflect::Reflect;
@@ -64,7 +65,7 @@ impl WorldInspectorPlugin {
     }
 
     /// Only show the UI of the specified condition is active
-    pub fn run_if<M>(mut self, condition: impl Condition<M>) -> Self {
+    pub fn run_if<M>(mut self, condition: impl SystemCondition<M>) -> Self {
         let condition_system = IntoSystem::into_system(condition);
         self.condition = Mutex::new(Some(Box::new(condition_system) as BoxedCondition));
         self
@@ -159,14 +160,14 @@ impl<T> ResourceInspectorPlugin<T> {
     }
 
     /// Only show the UI of the specified condition is active
-    pub fn run_if<M>(mut self, condition: impl Condition<M>) -> Self {
+    pub fn run_if<M>(mut self, condition: impl SystemCondition<M>) -> Self {
         let condition_system = IntoSystem::into_system(condition);
         self.condition = Mutex::new(Some(Box::new(condition_system) as BoxedCondition));
         self
     }
 }
 
-impl<T: Resource + Reflect> Plugin for ResourceInspectorPlugin<T> {
+impl<T: Resource<Mutability = Mutable> + Reflect> Plugin for ResourceInspectorPlugin<T> {
     fn build(&self, app: &mut bevy_app::App) {
         check_plugins(app, "ResourceInspectorPlugin");
 
@@ -183,7 +184,7 @@ impl<T: Resource + Reflect> Plugin for ResourceInspectorPlugin<T> {
     }
 }
 
-fn inspector_ui<T: Resource + Reflect>(world: &mut World) {
+fn inspector_ui<T: Resource<Mutability = Mutable> + Reflect>(world: &mut World) {
     let egui_context = world
         .query_filtered::<&mut EguiContext, With<PrimaryEguiContext>>()
         .single(world);
@@ -205,7 +206,7 @@ fn inspector_ui<T: Resource + Reflect>(world: &mut World) {
 }
 
 /// Plugin displaying an egui window for an app state.
-/// Remember to call [`App::add_state`](bevy_app::App::init_state).
+/// Remember to call [`App::add_state`](bevy_state::app::AppExtStates::init_state).
 ///
 /// You can use [`StateInspectorPlugin::run_if`] to control when the window is shown, for example
 /// in combination with `input_toggle_active`.
@@ -252,7 +253,7 @@ impl<T> StateInspectorPlugin<T> {
     }
 
     /// Only show the UI of the specified condition is active
-    pub fn run_if<M>(mut self, condition: impl Condition<M>) -> Self {
+    pub fn run_if<M>(mut self, condition: impl SystemCondition<M>) -> Self {
         let condition_system = IntoSystem::into_system(condition);
         self.condition = Mutex::new(Some(Box::new(condition_system) as BoxedCondition));
         self
@@ -333,7 +334,7 @@ impl<A> AssetInspectorPlugin<A> {
     }
 
     /// Only show the UI of the specified condition is active
-    pub fn run_if<M>(mut self, condition: impl Condition<M>) -> Self {
+    pub fn run_if<M>(mut self, condition: impl SystemCondition<M>) -> Self {
         let condition_system = IntoSystem::into_system(condition);
         self.condition = Mutex::new(Some(Box::new(condition_system) as BoxedCondition));
         self
@@ -409,7 +410,7 @@ impl<A> FilterQueryInspectorPlugin<A> {
     }
 
     /// Only show the UI of the specified condition is active
-    pub fn run_if<M>(mut self, condition: impl Condition<M>) -> Self {
+    pub fn run_if<M>(mut self, condition: impl SystemCondition<M>) -> Self {
         let condition_system = IntoSystem::into_system(condition);
         self.condition = Mutex::new(Some(Box::new(condition_system) as BoxedCondition));
         self
@@ -451,7 +452,8 @@ fn entity_query_ui<F: QueryFilter>(world: &mut World) {
         .default_size(DEFAULT_SIZE)
         .show(egui_context.get_mut(), |ui| {
             egui::ScrollArea::both().show(ui, |ui| {
-                bevy_inspector::ui_for_entities_filtered(world, ui, false, &Filter::<F>::all());
+                let filter = Filter::<F>::no_observers();
+                bevy_inspector::ui_for_entities_filtered(world, ui, false, &filter);
                 ui.allocate_space(ui.available_size());
             });
         });

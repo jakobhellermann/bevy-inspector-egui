@@ -7,13 +7,13 @@ use std::{
 
 use crate::utils::pretty_type_name;
 use bevy_asset::{Assets, Handle};
-use bevy_egui::EguiUserTextures;
+use bevy_egui::{EguiTextureHandle, EguiUserTextures};
 use bevy_image::Image;
 use bevy_reflect::DynamicTypePath;
 use egui::{Vec2, load::SizedTexture};
 
 use crate::{
-    bevy_inspector::errors::{no_world_in_context, show_error},
+    bevy_inspector::errors::{no_access, no_world_in_context},
     dropdown::DropDownBox,
     reflect_inspector::InspectorUi,
     restricted_world_view::RestrictedWorldView,
@@ -43,10 +43,10 @@ impl InspectorPrimitive for Handle<Image> {
                 (Ok(a), Ok(b)) => (a, b),
                 (a, b) => {
                     if let Err(e) = a {
-                        show_error(e, ui, &pretty_type_name::<bevy_asset::AssetServer>());
+                        no_access(e, ui, &pretty_type_name::<bevy_asset::AssetServer>());
                     }
                     if let Err(e) = b {
-                        show_error(e, ui, &pretty_type_name::<Assets<Image>>());
+                        no_access(e, ui, &pretty_type_name::<Assets<Image>>());
                     }
                     return false;
                 }
@@ -138,10 +138,10 @@ fn update_and_show_image(
             (Ok(a), Ok(b)) => (a, b),
             (a, b) => {
                 if let Err(e) = a {
-                    show_error(e, ui, &pretty_type_name::<bevy_egui::EguiContext>());
+                    no_access(e, ui, &pretty_type_name::<bevy_egui::EguiContext>());
                 }
                 if let Err(e) = b {
-                    show_error(e, ui, &pretty_type_name::<Assets<Image>>());
+                    no_access(e, ui, &pretty_type_name::<Assets<Image>>());
                 }
                 return;
             }
@@ -219,7 +219,10 @@ fn rescaled_image<'a>(
     let (texture, texture_id) = match scaled_down_textures.textures.entry(handle.clone()) {
         Entry::Occupied(handle) => {
             let handle: Handle<Image> = handle.get().clone();
-            (handle.clone(), egui_usere_textures.add_image(handle))
+            (
+                handle.clone(),
+                egui_usere_textures.add_image(EguiTextureHandle::Strong(handle)),
+            )
         }
         Entry::Vacant(entry) => {
             if scaled_down_textures.rescaled_textures.contains(handle) {
@@ -237,8 +240,9 @@ fn rescaled_image<'a>(
             let resized = image_texture_conversion::from_dynamic(resized, is_srgb);
 
             let resized_handle = textures.add(resized);
-            let weak = resized_handle.clone_weak();
-            let texture_id = egui_usere_textures.add_image(resized_handle.clone());
+            let weak = resized_handle.clone();
+            let texture_id =
+                egui_usere_textures.add_image(EguiTextureHandle::Strong(resized_handle.clone()));
             entry.insert(resized_handle);
             scaled_down_textures.rescaled_textures.insert(weak.clone());
 

@@ -64,19 +64,25 @@ use crate::egui_utils::show_docs;
 
 use crate::inspector_egui_impls::{InspectorEguiImpl, iter_all_eq};
 use crate::inspector_options::{InspectorOptions, ReflectInspectorOptions, Target};
+use crate::reflect_inspector::errors::TypeDataError;
 use crate::restricted_world_view::RestrictedWorldView;
 use crate::{
     egui_utils::{add_button, down_button, remove_button, up_button},
     utils::pretty_type_name_str,
 };
 use bevy_ecs::world::CommandQueue;
+use bevy_reflect::array::Array;
+use bevy_reflect::enums::{DynamicEnum, DynamicVariant, Enum, EnumInfo, VariantInfo, VariantType};
+use bevy_reflect::list::{List, ListInfo};
+use bevy_reflect::map::Map;
+use bevy_reflect::set::{Set, SetInfo};
+use bevy_reflect::std_traits::ReflectDefault;
+use bevy_reflect::structs::{DynamicStruct, Struct, StructInfo};
+use bevy_reflect::tuple::{DynamicTuple, Tuple, TupleInfo};
+use bevy_reflect::tuple_struct::{TupleStruct, TupleStructInfo};
 use bevy_reflect::{
-    Array, DynamicEnum, DynamicTuple, DynamicVariant, Enum, EnumInfo, List, ListInfo, Map, Reflect,
-    ReflectMut, ReflectRef, Struct, StructInfo, Tuple, TupleInfo, TupleStruct, TupleStructInfo,
-    TypeInfo, TypeRegistry, VariantInfo, VariantType,
+    DynamicTyped, PartialReflect, Reflect, ReflectMut, ReflectRef, TypeInfo, TypeRegistry,
 };
-use bevy_reflect::{DynamicStruct, std_traits::ReflectDefault};
-use bevy_reflect::{OpaqueInfo, PartialReflect, Set, SetInfo};
 use egui::{Grid, WidgetText};
 use std::borrow::Cow;
 use std::{
@@ -237,15 +243,15 @@ impl InspectorUi<'_, '_> {
         {
             options = &data.0;
         }
-
-        if let Some(reflected) = value.try_as_reflect_mut()
-            && let Some(s) = self
-                .type_registry
-                .get_type_data::<InspectorEguiImpl>(reflected.reflect_type_info().type_id())
-            && let Some(value) = value.try_as_reflect_mut()
-        {
-            return s.execute(value.as_any_mut(), ui, options, id, self.reborrow());
-        }
+        let reason = match value.try_as_reflect_mut() {
+            Some(value) => match get_type_data(self.type_registry, value) {
+                Ok(ui_impl) => {
+                    return ui_impl.execute(value.as_any_mut(), ui, options, id, self.reborrow());
+                }
+                Err(e) => e,
+            },
+            None => TypeDataError::NotFullyReflected,
+        };
 
         if let Some(changed) = (self.short_circuit)(self, value, ui, id, options) {
             return changed;
@@ -259,7 +265,10 @@ impl InspectorUi<'_, '_> {
             ReflectMut::Array(value) => self.ui_for_array(value, ui, id, options),
             ReflectMut::Map(value) => self.ui_for_reflect_map(value, ui, id, options),
             ReflectMut::Enum(value) => self.ui_for_enum(value, ui, id, options),
-            ReflectMut::Opaque(value) => self.ui_for_value(value, ui, id, options),
+            ReflectMut::Opaque(value) => {
+                errors::reflect_value_no_impl(ui, reason, value.reflect_short_type_path());
+                false
+            }
             ReflectMut::Set(value) => self.ui_for_set(value, ui, id, options),
             #[allow(unreachable_patterns)]
             _ => {
@@ -291,15 +300,21 @@ impl InspectorUi<'_, '_> {
             options = &data.0;
         }
 
-        if let Some(value_reflect) = value.try_as_reflect()
-            && let Some(s) = self
-                .type_registry
-                .get_type_data::<InspectorEguiImpl>(value_reflect.type_id())
-            && let Some(value) = value.try_as_reflect()
-        {
-            s.execute_readonly(value.as_any(), ui, options, id, self.reborrow());
-            return;
-        }
+        let reason = match value.try_as_reflect() {
+            Some(value) => match get_type_data(self.type_registry, value) {
+                Ok(ui_impl) => {
+                    return ui_impl.execute_readonly(
+                        value.as_any(),
+                        ui,
+                        options,
+                        id,
+                        self.reborrow(),
+                    );
+                }
+                Err(e) => e,
+            },
+            None => TypeDataError::NotFullyReflected,
+        };
 
         if let Some(()) = (self.short_circuit_readonly)(self, value, ui, id, options) {
             return;
@@ -315,7 +330,9 @@ impl InspectorUi<'_, '_> {
             ReflectRef::Array(value) => self.ui_for_array_readonly(value, ui, id, options),
             ReflectRef::Map(value) => self.ui_for_reflect_map_readonly(value, ui, id, options),
             ReflectRef::Enum(value) => self.ui_for_enum_readonly(value, ui, id, options),
-            ReflectRef::Opaque(value) => self.ui_for_value_readonly(value, ui, id, options),
+            ReflectRef::Opaque(value) => {
+                errors::reflect_value_no_impl(ui, reason, value.reflect_short_type_path())
+            }
             ReflectRef::Set(value) => self.ui_for_set_readonly(value, ui, id, options),
             #[allow(unreachable_patterns)]
             _ => {
@@ -361,6 +378,13 @@ impl InspectorUi<'_, '_> {
             options = &data.0;
         }
 
+        let reason = match registration.data::<InspectorEguiImpl>() {
+            Some(ui_impl) => {
+                return ui_impl.execute_many(ui, options, id, self.reborrow(), values, projector);
+            }
+            None => TypeDataError::NoTypeData,
+        };
+
         if let Some(s) = self
             .type_registry
             .get_type_data::<InspectorEguiImpl>(type_id)
@@ -394,7 +418,10 @@ impl InspectorUi<'_, '_> {
                 false
             }
             TypeInfo::Enum(info) => self.ui_for_enum_many(info, ui, id, options, values, projector),
-            TypeInfo::Opaque(info) => self.ui_for_value_many(info, ui, id, options),
+            TypeInfo::Opaque(info) => {
+                errors::reflect_value_no_impl(ui, reason, info.type_path());
+                false
+            }
             TypeInfo::Set(info) => self.ui_for_set_many(info, ui, id, options, values, projector),
         }
     }
@@ -464,8 +491,8 @@ struct MapDraftElement {
 impl Clone for MapDraftElement {
     fn clone(&self) -> Self {
         Self {
-            key: self.key.to_dynamic(),
-            value: self.value.to_dynamic(),
+            key: self.key.to_dynamic().unwrap(),
+            value: self.value.to_dynamic().unwrap(),
         }
     }
 }
@@ -474,7 +501,7 @@ struct SetDraftElement(Box<dyn PartialReflect>);
 
 impl Clone for SetDraftElement {
     fn clone(&self) -> Self {
-        Self(self.0.to_dynamic())
+        Self(self.0.to_dynamic().unwrap())
     }
 }
 
@@ -770,7 +797,7 @@ impl InspectorUi<'_, '_> {
                     let default = self
                         .get_default_value_for(info.item_ty().id())
                         .map(|def| def.into_partial_reflect())
-                        .or_else(|| list.get(i).map(|v| v.to_dynamic()));
+                        .or_else(|| list.get(i).map(|v| v.to_dynamic().unwrap()));
                     if let Some(new_value) = default {
                         list.insert(i, new_value);
                     } else {
@@ -786,7 +813,7 @@ impl InspectorUi<'_, '_> {
                     if let Some(prev_idx) = i.checked_sub(1) {
                         // Clone this element and insert it at its index - 1.
                         if let Some(element) = list.get(i) {
-                            let clone = element.to_dynamic();
+                            let clone = element.to_dynamic().unwrap();
                             list.insert(prev_idx, clone);
                         }
                         // Remove the original, now at its index + 1.
@@ -797,7 +824,7 @@ impl InspectorUi<'_, '_> {
                 MoveElementDown(i) => {
                     // Clone the next element and insert it at this index.
                     if let Some(next_element) = list.get(i + 1) {
-                        let next_clone = next_element.to_dynamic();
+                        let next_clone = next_element.to_dynamic().unwrap();
                         list.insert(i, next_clone);
                     }
                     // Remove the original, now at i + 2.
@@ -992,31 +1019,22 @@ impl InspectorUi<'_, '_> {
             ui.label("(Empty Map)");
             ui.end_row();
         }
-        let mut to_delete: Option<usize> = None;
 
         egui::Grid::new(id).show(ui, |ui| {
-            for i in 0..map.len() {
-                if let Some((key, value)) = map.get_at_mut(i) {
-                    self.ui_for_reflect_readonly_with_options(key, ui, id.with(i), &());
-                    changed |= self.ui_for_reflect_with_options(value, ui, id.with(i), &());
-                    if remove_button(ui).on_hover_text("Remove element").clicked() {
-                        to_delete = Some(i);
-                    }
-                    ui.end_row();
-                }
-            }
+            let mut i = 0;
+            map.retain(&mut |key, value| {
+                let ui_id = id.with(i);
+                i += 1;
+
+                self.ui_for_reflect_readonly_with_options(key, ui, ui_id, &());
+                changed |= self.ui_for_reflect_with_options(value, ui, ui_id, &());
+                let delete = remove_button(ui).on_hover_text("Remove element").clicked();
+                ui.end_row();
+                !delete
+            });
 
             self.map_add_element_ui(map, ui, id, &mut changed);
         });
-
-        if let Some(index) = to_delete {
-            // Can't have both an immutable borrow of the map's key,
-            // and mutably borrow the map to delete the element.
-            let cloned_key = map.get_at(index).map(|(key, _)| key.to_dynamic());
-            if let Some(key) = cloned_key {
-                map.remove(key.as_ref());
-            }
-        }
 
         changed
     }
@@ -1035,6 +1053,7 @@ impl InspectorUi<'_, '_> {
         });
 
         let map_info = map.get_represented_map_info()?;
+
         let key_default = self.get_reflect_default(map_info.key_ty().id())?;
         let value_default = self.get_reflect_default(map_info.value_ty().id())?;
 
@@ -1049,7 +1068,7 @@ impl InspectorUi<'_, '_> {
                     let key = key_default.default().into_partial_reflect();
                     let value = value_default.default().into_partial_reflect();
                     ui.data_mut(|data| {
-                        data.insert_temp(map_draft_id, MapDraftElement { key, value })
+                        data.insert_temp(map_draft_id, Some(MapDraftElement { key, value }))
                     });
                 }
                 ui.end_row();
@@ -1098,8 +1117,9 @@ impl InspectorUi<'_, '_> {
     ) {
         egui::Grid::new(id).show(ui, |ui| {
             for (i, (key, value)) in map.iter().enumerate() {
-                self.ui_for_reflect_readonly_with_options(key, ui, id.with(i), &());
-                self.ui_for_reflect_readonly_with_options(value, ui, id.with(i), &());
+                let ui_id = id.with(i);
+                self.ui_for_reflect_readonly_with_options(key, ui, ui_id, &());
+                self.ui_for_reflect_readonly_with_options(value, ui, ui_id, &());
                 ui.end_row();
             }
         });
@@ -1122,7 +1142,7 @@ impl InspectorUi<'_, '_> {
         use SetOp::*;
         match &op {
             AddElement(new_value) => {
-                set.insert_boxed(new_value.to_dynamic());
+                set.insert_boxed(new_value.to_dynamic().unwrap());
             }
             RemoveElement(val) => {
                 set.remove(&**val);
@@ -1156,7 +1176,7 @@ impl InspectorUi<'_, '_> {
                     });
                     ui.horizontal_top(|ui| {
                         if remove_button(ui).on_hover_text("Remove element").clicked() {
-                            let copy = val.to_dynamic();
+                            let copy = val.to_dynamic().unwrap();
                             op = Some(RemoveElement(copy));
                         }
                     });
@@ -1330,7 +1350,7 @@ impl InspectorUi<'_, '_> {
             };
             let value_type = set_info.value_ty();
             let reflected_values: Vec<Box<dyn PartialReflect>> =
-                set0.iter().map(|v| v.to_dynamic()).collect();
+                set0.iter().map(|v| v.to_dynamic().unwrap()).collect();
 
             for (i, value_to_check) in reflected_values.iter().enumerate() {
                 let value_type_id = (**value_to_check).type_id();
@@ -1359,7 +1379,7 @@ impl InspectorUi<'_, '_> {
                         });
                         ui.horizontal_top(|ui| {
                             if remove_button(ui).on_hover_text("Remove element").clicked() {
-                                let copy = value_to_check.to_dynamic();
+                                let copy = value_to_check.to_dynamic().unwrap();
                                 op = Some(RemoveElement(copy));
                             }
                         });
@@ -1637,7 +1657,7 @@ impl InspectorUi<'_, '_> {
         id: egui::Id,
         ui: &mut egui::Ui,
         active_variant_idx: usize,
-        info: &bevy_reflect::EnumInfo,
+        info: &bevy_reflect::enums::EnumInfo,
     ) -> Option<(usize, DynamicEnum)> {
         let mut changed_variant = None;
 
@@ -1738,38 +1758,6 @@ impl InspectorUi<'_, '_> {
             );
         });
     }
-
-    fn ui_for_value(
-        &mut self,
-        value: &mut dyn PartialReflect,
-        ui: &mut egui::Ui,
-        _id: egui::Id,
-        _options: &dyn Any,
-    ) -> bool {
-        errors::reflect_value_no_impl(ui, value.reflect_short_type_path());
-        false
-    }
-
-    fn ui_for_value_readonly(
-        &mut self,
-        value: &dyn PartialReflect,
-        ui: &mut egui::Ui,
-        _id: egui::Id,
-        _options: &dyn Any,
-    ) {
-        errors::reflect_value_no_impl(ui, value.reflect_short_type_path());
-    }
-
-    fn ui_for_value_many(
-        &mut self,
-        info: &OpaqueInfo,
-        ui: &mut egui::Ui,
-        _id: egui::Id,
-        _options: &dyn Any,
-    ) -> bool {
-        errors::reflect_value_no_impl(ui, info.type_path());
-        false
-    }
 }
 
 impl<'a, 'c> InspectorUi<'a, 'c> {
@@ -1811,7 +1799,8 @@ impl<'a, 'c> InspectorUi<'a, 'c> {
                             return Err(());
                         }
                     };
-                    dynamic_struct.insert_boxed(field.name(), field_default_value.to_dynamic());
+                    dynamic_struct
+                        .insert_boxed(field.name(), field_default_value.to_dynamic().unwrap());
                 }
                 DynamicVariant::Struct(dynamic_struct)
             }
@@ -1825,7 +1814,7 @@ impl<'a, 'c> InspectorUi<'a, 'c> {
                             return Err(());
                         }
                     };
-                    dynamic_tuple.insert_boxed(field_default_value.to_dynamic());
+                    dynamic_tuple.insert_boxed(field_default_value.to_dynamic().unwrap());
                 }
                 DynamicVariant::Tuple(dynamic_tuple)
             }
@@ -1952,4 +1941,17 @@ fn inspector_options_enum_variant_field<'a>(
 
 fn or(a: bool, b: bool) -> bool {
     a || b
+}
+
+fn get_type_data<'a>(
+    type_registry: &'a TypeRegistry,
+    type_id: &dyn DynamicTyped,
+) -> Result<&'a InspectorEguiImpl, TypeDataError> {
+    let registration = type_registry
+        .get(type_id.reflect_type_info().type_id())
+        .ok_or(TypeDataError::NotRegistered)?;
+    let data = registration
+        .data::<InspectorEguiImpl>()
+        .ok_or(TypeDataError::NoTypeData)?;
+    Ok(data)
 }

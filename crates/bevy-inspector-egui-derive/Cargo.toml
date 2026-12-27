@@ -1,23 +1,23 @@
 [package]
 name = "bevy-inspector-egui-derive"
-version = "0.33.1"
-edition = "2021"
-repository = "https://github.com/jakobhellermann/bevy-inspector-egui/"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license.workspace = true
+documentation.workspace = true
 readme = "README.md"
-license = "MIT OR Apache-2.0"
 description = "Implementation detail of the `bevy-inspector-egui` crate"
-documentation = "https://docs.rs/bevy-inspector-egui-derive"
 
 [lib]
 proc-macro = true
 
 [dependencies]
-syn = "2.0"
+syn = "3.0"
 quote = "1.0"
 proc-macro2 = "1.0"
 
 [dev-dependencies]
-bevy_ecs = { version = "0.16.0-rc", default-features = false }
-bevy_math = { version = "0.16.0-rc", default-features = false }
-bevy_reflect = { version = "0.16.0-rc", default-features = false }
+bevy_ecs = { version = "0.20.0", default-features = false }
+bevy_math = { version = "0.20.0", default-features = false }
+bevy_reflect = { version = "0.20.0", default-features = false }
 bevy-inspector-egui = { path = "../bevy-inspector-egui" }
