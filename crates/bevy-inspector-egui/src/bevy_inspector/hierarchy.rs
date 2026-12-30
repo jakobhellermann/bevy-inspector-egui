@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use crate::bevy_inspector::entity_rows::show_visible_rows;
 use crate::bevy_inspector::{EntityFilter, Filter};
 use crate::utils::guess_entity_name;
 use bevy_ecs::resource::IsResource;
@@ -41,6 +42,9 @@ where
     .show::<QF>(ui)
 }
 
+/// Entity hierarchy with customizable behaviour.
+///
+/// The callbacks are only called for entities which are currently scrolled into view.
 pub struct Hierarchy<'a, T = ()> {
     pub world: &'a mut World,
     pub selected: &'a mut SelectedEntities,
@@ -96,9 +100,9 @@ impl<T> Hierarchy<'_, T> {
         entities.sort();
 
         let mut selected = false;
-        for &entity in &entities {
+        show_visible_rows(ui, &entities, |ui, entity| {
             selected |= self.entity_ui(ui, entity, &always_open, &entities, &filter);
-        }
+        });
         selected
     }
 
@@ -155,9 +159,9 @@ impl<T> Hierarchy<'_, T> {
                 if let Some(children) = children {
                     let mut children = children.to_vec();
                     filter.filter_entities(self.world, &mut children);
-                    for &child in &children {
+                    show_visible_rows(ui, &children, |ui, child| {
                         new_selection |= self.entity_ui(ui, child, always_open, &children, filter);
-                    }
+                    });
                 } else {
                     ui.label("No children");
                 }
