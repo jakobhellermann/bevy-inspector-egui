@@ -306,6 +306,7 @@ pub fn ui_for_entities_filtered<F>(
                         id,
                         &type_registry,
                         filter,
+                        &|world, entity| filter.get_children(world, entity),
                     );
                 } else {
                     let mut queue = CommandQueue::default();
@@ -347,6 +348,11 @@ pub trait EntityFilter {
         entities.retain(|&entity| self.filter_entity(world, entity));
     }
 
+    /// Get children entities for the given entity
+    fn get_children(&self, world: &World, entity: Entity) -> Option<Vec<Entity>> {
+        default_children(world, entity)
+    }
+
     /// Returns true if entity matches the filter term
     fn filter_entity(&self, world: &mut World, entity: Entity) -> bool;
 }
@@ -357,7 +363,8 @@ pub struct Filter<F: QueryFilter = (Without<ChildOf>, Without<IsResource>)> {
     pub word: String,
     pub is_fuzzy: bool,
     pub show_observers: bool,
-    marker: PhantomData<F>,
+    pub get_children: Option<fn(&World, Entity) -> Option<Vec<Entity>>>,
+    pub marker: PhantomData<F>,
 }
 
 impl<F: QueryFilter + Clone> Clone for Filter<F> {
@@ -366,6 +373,7 @@ impl<F: QueryFilter + Clone> Clone for Filter<F> {
             word: self.word.clone(),
             is_fuzzy: self.is_fuzzy,
             show_observers: self.show_observers,
+            get_children: self.get_children,
             marker: PhantomData,
         }
     }
@@ -411,6 +419,7 @@ impl<F: QueryFilter> Filter<F> {
                 word,
                 is_fuzzy: true,
                 show_observers,
+                get_children: None,
                 marker: PhantomData,
             }
         })
@@ -464,6 +473,7 @@ impl<F: QueryFilter> Filter<F> {
                 word,
                 is_fuzzy,
                 show_observers: hide_observers,
+                get_children: None,
                 marker: PhantomData,
             }
         })
@@ -476,6 +486,7 @@ impl<F: QueryFilter> Filter<F> {
             word: String::from(""),
             is_fuzzy: false,
             show_observers: false,
+            get_children: None,
             marker: PhantomData,
         }
     }
@@ -486,6 +497,7 @@ impl<F: QueryFilter> Filter<F> {
             word: String::from(""),
             is_fuzzy: false,
             show_observers: true,
+            get_children: None,
             marker: PhantomData,
         }
     }
@@ -505,17 +517,26 @@ impl<F: QueryFilter> EntityFilter for Filter<F> {
             self.word.as_str(),
             self.is_fuzzy,
             self.show_observers,
+            &|world, entity| self.get_children(world, entity),
         )
+    }
+
+    fn get_children(&self, world: &World, entity: Entity) -> Option<Vec<Entity>> {
+        self.get_children.unwrap_or(default_children)(world, entity)
     }
 }
 
-fn self_or_children_satisfy_filter(
+fn self_or_children_satisfy_filter<G>(
     world: &mut World,
     entity: Entity,
     filter: &str,
     is_fuzzy: bool,
     show_observers: bool,
-) -> bool {
+    get_children: &G,
+) -> bool
+where
+    G: Fn(&World, Entity) -> Option<Vec<Entity>>,
+{
     let name = guess_entity_name(world, entity);
 
     let is_hidden_observer =
@@ -528,16 +549,19 @@ fn self_or_children_satisfy_filter(
         name.to_lowercase().contains(filter)
     };
     !is_hidden_observer && self_matches || {
-        let Ok(children) = world
-            .query::<&Children>()
-            .get(world, entity)
-            .map(|children| children.to_vec())
-        else {
+        let Some(children) = get_children(world, entity) else {
             return false;
         };
 
         children.iter().any(|child| {
-            self_or_children_satisfy_filter(world, *child, filter, is_fuzzy, show_observers)
+            self_or_children_satisfy_filter(
+                world,
+                *child,
+                filter,
+                is_fuzzy,
+                show_observers,
+                get_children,
+            )
         })
     }
 }
@@ -557,18 +581,50 @@ pub fn ui_for_entity_with_children(world: &mut World, entity: Entity, ui: &mut e
         egui::Id::new(entity),
         &type_registry,
         &Filter::default(),
+        &default_children,
     )
 }
 
-fn ui_for_entity_with_children_inner<F>(
+fn default_children(world: &World, entity: Entity) -> Option<Vec<Entity>> {
+    world
+        .get::<Children>(entity)
+        .map(|children| children.iter().collect())
+}
+
+/// Display an entity and its descendants using a custom relationship.
+pub fn ui_for_entity_with_getter<F: EntityFilter, G>(
+    world: &mut World,
+    entity: Entity,
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    filter: &F,
+    get_children: &G,
+) where
+    G: Fn(&World, Entity) -> Option<Vec<Entity>>,
+{
+    let registry = world.resource::<AppTypeRegistry>().0.clone();
+    ui_for_entity_with_children_inner(
+        world,
+        entity,
+        ui,
+        id,
+        &registry.read(),
+        filter,
+        get_children,
+    );
+}
+
+fn ui_for_entity_with_children_inner<F, G>(
     world: &mut World,
     entity: Entity,
     ui: &mut egui::Ui,
     id: egui::Id,
     type_registry: &TypeRegistry,
     filter: &F,
+    get_children: &G,
 ) where
     F: EntityFilter,
+    G: Fn(&World, Entity) -> Option<Vec<Entity>>,
 {
     let mut queue = CommandQueue::default();
     ui_for_entity_components(
@@ -580,9 +636,7 @@ fn ui_for_entity_with_children_inner<F>(
         type_registry,
     );
 
-    let children = world
-        .get::<Children>(entity)
-        .map(|children| children.iter().collect::<Vec<_>>());
+    let children = get_children(world, entity);
     if let Some(mut children) = children
         && !children.is_empty()
     {
@@ -597,7 +651,15 @@ fn ui_for_entity_with_children_inner<F>(
                 .show(ui, |ui| {
                     ui.label(&child_entity_name);
 
-                    ui_for_entity_with_children_inner(world, child, ui, id, type_registry, filter);
+                    ui_for_entity_with_children_inner(
+                        world,
+                        child,
+                        ui,
+                        id,
+                        type_registry,
+                        filter,
+                        get_children,
+                    );
                 });
         }
     }
@@ -1420,3 +1482,33 @@ pub mod short_circuit {
 }
 
 pub use crate::utils::guess_entity_name::guess_entity_name;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Component)]
+    struct CustomChildren(Vec<Entity>);
+
+    #[test]
+    fn filter_follows_custom_and_standard_children() {
+        let mut world = World::new();
+        let branch = world.spawn(Name::new("branch")).id();
+        world.spawn((Name::new("needle"), ChildOf(branch)));
+        let root = world
+            .spawn((Name::new("root"), CustomChildren(vec![branch])))
+            .id();
+        let mut filter = Filter::default();
+        filter.word = "needle".into();
+        assert!(!filter.filter_entity(&mut world, root));
+        filter.get_children = Some(|world, entity| {
+            world
+                .get::<CustomChildren>(entity)
+                .map(|children| children.0.clone())
+                .or_else(|| default_children(world, entity))
+        });
+        assert!(filter.filter_entity(&mut world, root));
+        filter.word = "missing".into();
+        assert!(!filter.filter_entity(&mut world, root));
+    }
+}
